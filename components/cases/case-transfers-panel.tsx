@@ -35,7 +35,7 @@ export function CaseTransfersPanel({
             {transfers.length === 1 ? "" : "s"}
           </p>
           <p className="text-[11px] text-slate-400">
-            Cross-firm access is acceptance-gated and revocable.
+            Files shared with another firm appear here.
           </p>
         </div>
         <Button
@@ -63,7 +63,7 @@ export function CaseTransfersPanel({
           <EmptyState
             icon={ArrowLeftRight}
             title="No transfers for this case"
-            description="Send case documents to another firm through an audited, acceptance-gated transfer."
+            description="Send selected files to someone at another firm."
             action={
               !archived ? (
                 <Button size="sm" asChild>

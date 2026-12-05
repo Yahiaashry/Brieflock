@@ -9,12 +9,14 @@ type ViewerStatus = "loading" | "ready" | "error";
 export function DocumentViewer({
   filename,
   fileUrl,
+  fileData,
   level,
   watermark,
   className,
 }: {
   filename: string;
-  fileUrl: string;
+  fileUrl?: string;
+  fileData?: ArrayBuffer;
   level: 1 | 2 | 3;
   watermark: { required: boolean; name: string; issued: string };
   className?: string;
@@ -85,7 +87,10 @@ export function DocumentViewer({
       if (!readyRef.current && !cancelled) setStatus("error");
     }, 20000);
 
-    fetch(fileUrl, { cache: "no-store" })
+    if (fileData) {
+      bufferRef.current = fileData;
+      send();
+    } else if (fileUrl) void fetch(fileUrl, { cache: "no-store" })
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.arrayBuffer();
@@ -108,7 +113,7 @@ export function DocumentViewer({
       sentRef.current = false;
       bufferRef.current = null;
     };
-  }, [filename, fileUrl, level, required, name, issued, attempt]);
+  }, [filename, fileUrl, fileData, level, required, name, issued, attempt]);
 
   return (
     <div className={className}>

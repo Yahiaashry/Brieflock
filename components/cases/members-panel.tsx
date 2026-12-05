@@ -67,7 +67,7 @@ export function MembersPanel({
 }: {
   caseItem: CaseRecord;
   members: MemberWithProfile[];
-  firmMembers: Profile[];
+  firmMembers: { id: string; full_name: string; email?: string }[];
   user: Profile;
   canManage: boolean;
 }) {
@@ -368,7 +368,7 @@ export function MembersPanel({
                 <option value="">Select a member…</option>
                 {available.map((profile) => (
                   <option key={profile.id} value={profile.id}>
-                    {profile.full_name} · {profile.email}
+                    {profile.email ? `${profile.full_name} · ${profile.email}` : profile.full_name}
                   </option>
                 ))}
               </Select>

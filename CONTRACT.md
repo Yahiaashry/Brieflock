@@ -211,9 +211,9 @@ draft ──send──▶ sent ──accept──▶ accepted ──revoke (owni
 
 ### 7.1 Two-step upload (correction 1)
 
-**Step 1 — `POST /api/v1/cases/{caseId}/documents/upload-intent`.** Validates: filename (1–255, `.pdf`), `size_bytes ≤ 104857600`, `security_level` (optional; default = case `default_security_level`; may be raised — uploader only; never lowered). Creates the `documents` row with `scan_status = 'pending'`, returns the row + a one-time signed **PUT** URL (≤ 300 s) pointing directly at the private bucket. **Bytes never traverse the API** (serverless body cap).
+**Step 1 — `POST /api/v1/cases/{caseId}/documents/upload-intent`.** Validates the PDF filename, plaintext size, and security level. The API creates a pending document and returns a signed PUT URL and a document-scoped AES-256-GCM key. The client encrypts with a fresh 12-byte nonce and sends the encrypted object directly to the private bucket.
 
-**Step 2 — `POST /api/v1/documents/{documentId}/complete`** (uploader only). The server streams the object from Storage (service role), verifies `size_bytes` and **PDF magic bytes** (`%PDF-`), computes `sha256`, runs the in-function structure scan (embedded-JS heuristics; `scan_method = 'magic-bytes-mvp'`), sets `scan_status` to `clean | infected | error`, and audits `document.uploaded` (plus `document.scan_failed` on failure; `details.method` recorded). Object missing/undersized/wrong bytes → `400 VALIDATION_ERROR`; the pending row remains for retry.
+**Step 2 — `POST /api/v1/documents/{documentId}/complete`** (uploader only). The server authenticates and decrypts the stored object, verifies the plaintext size, runs the PDF structure scan (`scan_method = 'magic-bytes-mvp'`), and records its plaintext SHA-256 and scan status. It audits `document.uploaded` and also records `document.scan_failed` if the scan fails.
 
 ### 7.2 Quarantine-until-scanned
 `scan_status ≠ 'clean'` blocks **all** access (A5) — no admin exception. Only the scanner (service role) performs `scan_status` transitions. Non-clean objects are never deliverable; failed rows/interstitials are surfaced per UI copy.
@@ -222,12 +222,12 @@ draft ──send──▶ sent ──accept──▶ accepted ──revoke (owni
 No edit or in-place versioning endpoints exist. Replacement = upload a new document; the old row gets `superseded = true`.
 
 ### 7.4 Delivery (correction 2)
-- The API returns JSON containing a **signed URL** (`disposition=view` inline render / `download` attachment) — never bytes.
+- The content authorization API returns a signed view or download URL. Signed URLs for encrypted uploads decrypt and verify the PDF before serving it. Protected transfer recipients receive an encrypted packet from the authorized transfer endpoint and enter their key in the browser.
 - Signed URLs are **TTL ≤ 60 s** (`SIGNED_URL_TTL_SECONDS`, hard cap 60), issued **only after** the audit row is committed, single-purpose (view vs download), minted server-side with the service role.
 - `Cache-Control: private, no-store` everywhere; no CDN caching; URLs exist only in viewer memory (never persisted; scrubbed from Sentry).
 
 ### 7.5 Storage
-Single private bucket (`case-documents`); path `{firm_id}/{case_id}/{document_id}/{filename}`. **No public buckets, ever.** No client-role storage policies; clients read only via signed URLs.
+The private `case-documents` bucket stores new files at `{firm_id}/{case_id}/{document_id}/document.enc`. Each firm has a random data key wrapped under the server-only `BRIEFLOCK_ENCRYPTION_MASTER_KEY`. BriefLock derives a scoped key per document and verifies the AES-256-GCM tag and plaintext SHA-256 when serving it. Existing rows retain their original storage format.
 
 ### 7.6 Viewer & watermark (W1)
 - pdf.js (version-pinned, **self-hosted** from `/viewer/`, worker same-origin) rendered inside a **CSP-locked sandboxed iframe** (`allow-scripts` only; no downloads/popups/navigation; no same-origin DOM access).
@@ -245,7 +245,7 @@ Single private bucket (`case-documents`); path `{firm_id}/{case_id}/{document_id
 
 ## 9. Notifications (transactional email only)
 
-`transfer.sent` → recipients · `transfer.accepted` / `transfer.rejected` / `transfer.revoked` → sender · repeated-denial alert (≥ 5 denials on one profile within 15 min) → firm admin · invite → invitee. Emails carry **no content links** — in-app pointers only (P4). No marketing mail.
+`transfer.sent` goes to recipients. Acceptance, rejection, and revocation notices go to the sender. Denial alerts and invitations follow their respective policies. Transfer emails link to the review page and may carry eligible AES-256-GCM encrypted attachments. After acceptance, designated recipients can reveal the sender's key in BriefLock and receive it by separate email.
 
 ---
 

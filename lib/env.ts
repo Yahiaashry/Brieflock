@@ -16,10 +16,11 @@ let cached: Env | null = null;
 export function env(): Env {
   if (cached) return cached;
 
+  // Read the Worker bindings at runtime instead of inlining the build environment.
+  const { NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY } = process.env;
   const parsed = envSchema.safeParse({
-    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
-    NEXT_PUBLIC_SUPABASE_ANON_KEY:
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    NEXT_PUBLIC_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     IP_HASH_SALT: process.env.IP_HASH_SALT,
     CRON_SECRET: process.env.CRON_SECRET,

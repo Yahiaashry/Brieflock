@@ -24,7 +24,7 @@ import type {
   SecurityLevel,
   TransferWithMeta,
 } from "@/lib/types";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { updateCaseFlagsAction } from "@/app/(app)/cases/actions";
 import { LevelBadge } from "@/components/level-badge";
@@ -99,6 +99,28 @@ const caseActionCopy: Record<
   },
 };
 
+function CasePanelError({ children }: { children: React.ReactNode }) {
+  return <p role="status" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{children}</p>;
+}
+
+function CaseData<T>({ data, children }: { data: Promise<T>; children: (value: T) => React.ReactNode }) {
+  return children(React.use(data));
+}
+
+function CaseCount({ data }: { data: Promise<readonly unknown[] | null> }) {
+  return (
+    <React.Suspense>
+      <CaseData data={data}>{(items) => items && (
+        <span className="rounded bg-slate-100 px-1 text-[10px] text-slate-500">{items.length}</span>
+      )}</CaseData>
+    </React.Suspense>
+  );
+}
+
+function LoadingCasePanel() {
+  return <p role="status" className="text-sm text-muted">Loading this tab…</p>;
+}
+
 export function CaseDetail({
   caseItem,
   documents,
@@ -107,14 +129,16 @@ export function CaseDetail({
   firmMembers,
   uploaderNames,
   user,
+  initialTab,
 }: {
   caseItem: CaseRecord;
-  documents: DocumentRecord[];
+  documents: Promise<DocumentRecord[] | null>;
   members: (CaseMember & { profile: Profile })[];
-  transfers: TransferWithMeta[];
-  firmMembers: Profile[];
+  transfers: Promise<TransferWithMeta[] | null>;
+  firmMembers: Promise<{ id: string; full_name: string; email?: string }[] | null>;
   uploaderNames: Record<string, string>;
   user: Profile;
+  initialTab: "documents" | "overview";
 }) {
   const [editOpen, setEditOpen] = React.useState(false);
   const [caseAction, setCaseAction] = React.useState<CaseAction | null>(null);
@@ -439,7 +463,7 @@ export function CaseDetail({
         </div>
       </div>
 
-      <Tabs defaultValue="overview">
+      <Tabs key={initialTab} defaultValue={initialTab}>
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
           <div className="flex flex-col gap-2 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <TabsList aria-label="Case workspace" className="grid w-full grid-cols-4 sm:inline-flex sm:w-auto">
@@ -452,9 +476,7 @@ export function CaseDetail({
               >
                 <FileText className="h-3.5 w-3.5" aria-hidden />
                 Documents
-                <span className="rounded bg-slate-100 px-1 text-[10px] text-slate-500">
-                  {documents.length}
-                </span>
+                <CaseCount data={documents} />
               </TabsTrigger>
               <TabsTrigger
                 value="members"
@@ -472,19 +494,14 @@ export function CaseDetail({
               >
                 <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden />
                 Transfers
-                <span className="rounded bg-slate-100 px-1 text-[10px] text-slate-500">
-                  {transfers.length}
-                </span>
+                <CaseCount data={transfers} />
               </TabsTrigger>
             </TabsList>
-            <p className="text-[10px] text-slate-400">
-              Signed URLs · TTL 60s · audited
-            </p>
           </div>
 
           <div className="p-4 sm:p-5">
             <TabsContent value="overview" className="mt-0">
-              <div className="max-w-2xl">
+              <div className="max-w-3xl">
                 <h2 className="text-lg font-semibold text-content">Case overview</h2>
                 <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-3">
                   <div>
@@ -499,41 +516,60 @@ export function CaseDetail({
                     <dt className="text-xs text-muted">Date opened</dt>
                     <dd className="mt-1 font-medium text-content">{formatDate(caseItem.created_at)}</dd>
                   </div>
+                  <div>
+                    <dt className="text-xs text-muted">Case status</dt>
+                    <dd className="mt-1 capitalize text-content">{caseItem.status}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted">Date closed</dt>
+                    <dd className="mt-1 text-content">{formatDate(caseItem.closed_at)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted">Retention policy</dt>
+                    <dd className="mt-1 text-content">
+                      {caseItem.retention_days === null ? "Firm default" : `${caseItem.retention_days} days`}
+                    </dd>
+                  </div>
                 </dl>
               </div>
             </TabsContent>
             <TabsContent value="documents" className="mt-0">
-              <DocumentsPanel
-                caseItem={caseItem}
-                documents={documents}
-                uploaderNames={uploaderNames}
-                user={user}
-                canUpload={canUpload}
-              />
+              <React.Suspense fallback={<LoadingCasePanel />}>
+                <CaseData data={documents}>{(items) => items ? <DocumentsPanel
+                  caseItem={caseItem}
+                  documents={items}
+                  uploaderNames={uploaderNames}
+                  user={user}
+                  canUpload={canUpload}
+                /> : <CasePanelError>Documents could not be loaded. Reload the case to try again.</CasePanelError>}</CaseData>
+              </React.Suspense>
             </TabsContent>
             <TabsContent value="members" className="mt-0">
-              <MembersPanel
-                caseItem={caseItem}
-                members={members}
-                firmMembers={firmMembers}
-                user={user}
-                canManage={!archived && !isExternalView && (isAdmin || ownMembership?.role === "lead")}
-              />
+              <React.Suspense fallback={<LoadingCasePanel />}>
+                <CaseData data={firmMembers}>{(directory) => (
+                  <>
+                    {directory === null && <CasePanelError>The firm directory could not be loaded. Reload the case to manage its members.</CasePanelError>}
+                    <MembersPanel
+                      caseItem={caseItem}
+                      members={members}
+                      firmMembers={directory ?? []}
+                      user={user}
+                      canManage={directory !== null && !archived && !isExternalView && (isAdmin || ownMembership?.role === "lead")}
+                    />
+                  </>
+                )}</CaseData>
+              </React.Suspense>
             </TabsContent>
             <TabsContent value="transfers" className="mt-0">
-              <CaseTransfersPanel caseItem={caseItem} transfers={transfers} />
+              <React.Suspense fallback={<LoadingCasePanel />}>
+                <CaseData data={transfers}>{(items) => items ? <CaseTransfersPanel caseItem={caseItem} transfers={items} /> :
+                  <CasePanelError>Transfers could not be loaded. Reload the case to try again.</CasePanelError>}</CaseData>
+              </React.Suspense>
             </TabsContent>
           </div>
         </div>
       </Tabs>
 
-      <p className="flex items-center justify-between px-1 text-[10px] text-slate-400">
-        <span>Last activity {formatDateTime(documents[0]?.uploaded_at ?? caseItem.created_at)}</span>
-        <span className="inline-flex items-center gap-1">
-          <ShieldCheck className="h-3 w-3" aria-hidden />
-          Audit chain live
-        </span>
-      </p>
 
       {isAdmin && (
         <EditCaseDialog

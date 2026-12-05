@@ -23,6 +23,7 @@ export function ConfirmDialog({
   destructive = false,
   onConfirm,
   children,
+  confirmDisabled = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -33,6 +34,7 @@ export function ConfirmDialog({
   destructive?: boolean;
   onConfirm: () => void | Promise<void>;
   children?: React.ReactNode;
+  confirmDisabled?: boolean;
 }) {
   const [pending, setPending] = React.useState(false);
 
@@ -78,7 +80,7 @@ export function ConfirmDialog({
           <Button
             variant={destructive ? "destructive" : "default"}
             onClick={handleConfirm}
-            disabled={pending}
+            disabled={pending || confirmDisabled}
           >
             {pending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
             {confirmLabel}

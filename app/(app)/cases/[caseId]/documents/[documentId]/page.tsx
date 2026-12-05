@@ -3,7 +3,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   ArrowLeft,
-  CalendarClock,
   FileText,
   LockKeyhole,
   ShieldCheck,
@@ -12,11 +11,13 @@ import { AccessDeniedInterstitial } from "@/components/access-denied-interstitia
 import { LevelBadge } from "@/components/level-badge";
 import { ScanChip } from "@/components/scan-chip";
 import { DocumentViewer } from "@/components/viewer/document-viewer";
+import { EncryptedDocument } from "@/components/viewer/encrypted-document";
 import { DownloadDocumentButton } from "@/components/viewer/download-document-button";
 import { Button } from "@/components/ui/button";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { requireServerProfile } from "@/lib/auth/server";
 import { serverApi, ApiClientError } from "@/lib/api/server";
+import { deliveryCode, usesDemoDelivery } from "@/lib/transfers/delivery";
 import type {
   CaseWithMeta,
   DocumentRecord,
@@ -24,16 +25,17 @@ import type {
 
 type Params = {
   params: Promise<{ caseId: string; documentId: string }>;
+  searchParams: Promise<{ transfer?: string | string[] }>;
 };
 
-interface ContentAuthorization {
+type ContentAuthorization = { encrypted_transfer_id: string; sender_key_required?: boolean } | {
   signed_url: string;
   expires_at: string;
   ttl_seconds: number;
   disposition: "view" | "download";
   document_id: string;
   watermark: { required: boolean; viewer_name: string; issued_at: string };
-}
+};
 
 export async function generateMetadata({
   params,
@@ -49,14 +51,16 @@ export async function generateMetadata({
   }
 }
 
-export default async function DocumentViewerPage({ params }: Params) {
+export default async function DocumentViewerPage({ params, searchParams }: Params) {
   const { caseId, documentId } = await params;
-  await requireServerProfile();
+  const { profile } = await requireServerProfile();
+  const { transfer } = await searchParams;
+  const transferQuery = typeof transfer === "string" ? `&transfer_id=${encodeURIComponent(transfer)}` : "";
 
   let authorization: ContentAuthorization;
   try {
     authorization = await serverApi<ContentAuthorization>(
-      `/documents/${documentId}/content?disposition=view`,
+      `/documents/${documentId}/content?disposition=view${transferQuery}`,
     );
   } catch (error) {
     if (error instanceof ApiClientError) {
@@ -92,6 +96,18 @@ export default async function DocumentViewerPage({ params }: Params) {
       ?.profile.full_name ?? "Unknown member";
   const blockedL3 =
     document.security_level === 3 && !caseItem.allow_l3_download;
+  if ("encrypted_transfer_id" in authorization) {
+    const transferId = authorization.encrypted_transfer_id;
+    return (
+      <div className="space-y-5">
+        <h1 className="break-words text-2xl font-semibold text-slate-900">{document.filename}</h1>
+        <EncryptedDocument documentId={documentId} transferId={transferId} filename={document.filename}
+          level={document.security_level} viewer={profile.full_name} viewOnly={blockedL3}
+          senderKey={authorization.sender_key_required}
+          demoCode={!authorization.sender_key_required && usesDemoDelivery(profile.email) ? deliveryCode(transferId, profile.id) : undefined} />
+      </div>
+    );
+  }
   const watermark = {
     required: authorization.watermark.required,
     viewer_name: authorization.watermark.viewer_name,
@@ -162,15 +178,12 @@ export default async function DocumentViewerPage({ params }: Params) {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#0b1020] shadow-xl">
+      <div className="theme-ink overflow-hidden rounded-xl border border-slate-800 bg-[#0b1020] shadow-xl">
         <div className="flex flex-col gap-2 border-b border-white/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200">
               <ShieldCheck className="h-3.5 w-3.5 text-indigo-300" aria-hidden />
               Secure viewer
-            </span>
-            <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9px] uppercase tracking-[0.12em] text-slate-400">
-              Sandboxed
             </span>
             <span className="rounded border border-indigo-400/20 bg-indigo-400/10 px-1.5 py-0.5 text-[9px] uppercase tracking-[0.12em] text-indigo-200">
               Watermark {watermark.required ? "on" : "off"}
@@ -180,11 +193,7 @@ export default async function DocumentViewerPage({ params }: Params) {
             <span>
               {watermark.required
                 ? `Watermark · ${watermark.viewer_name} · ${formatDateTime(watermark.issued_at)}`
-                : "L1 view · optional watermark"}
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <CalendarClock className="h-3 w-3" aria-hidden />
-              URL TTL 60s
+                : ""}
             </span>
           </p>
         </div>
@@ -201,40 +210,6 @@ export default async function DocumentViewerPage({ params }: Params) {
         />
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" aria-hidden />
-            Audited before release
-          </p>
-          <p className="mt-1 text-[10px] leading-4 text-slate-400">
-            This view was written to the audit trail before the document was
-            released to the viewer.
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
-            <LockKeyhole className="h-3.5 w-3.5 text-indigo-500" aria-hidden />
-            Exact-match access
-          </p>
-          <p className="mt-1 text-[10px] leading-4 text-slate-400">
-            You can see this file because it is exactly L
-            {document.security_level}, matching your clearance and case
-            membership.
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
-            <FileText className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-            Watermark policy
-          </p>
-          <p className="mt-1 text-[10px] leading-4 text-slate-400">
-            {watermark.required
-              ? "Every page carries your name and the UTC issue time. Screenshots retain the watermark."
-              : "L1 views are not watermarked unless your firm enables it in settings."}
-          </p>
-        </div>
-      </div>
     </div>
   );
 }

@@ -45,6 +45,16 @@ const nextConfig = {
   agentRules: false,
   reactStrictMode: true,
   poweredByHeader: false,
+  logging: {
+    // Server actions and credential-bearing URLs can include secrets.
+    serverFunctions: false,
+    incomingRequests: {
+      ignore: [
+        /\/api\/v1\/documents\/[^/]+\/content\?.*\bsignature=/,
+        /\/reset-password\/callback\?.*\bcode=/,
+      ],
+    },
+  },
   outputFileTracingRoot: path.join(__dirname),
   async headers() {
     return [

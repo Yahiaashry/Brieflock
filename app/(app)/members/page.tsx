@@ -12,7 +12,7 @@ export default async function MembersPage() {
   if (profile.role !== "firm_admin") {
     return (
       <AccessDeniedInterstitial
-        code="ACCESS_DENIED"
+        code="FIRM_MEMBERS_RESTRICTED"
         backHref="/cases"
         backLabel="Back to cases"
       />

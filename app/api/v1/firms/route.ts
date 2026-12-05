@@ -43,7 +43,7 @@ export async function POST(request: Request) {
 
     if (error) {
       if (error.code === "23505") {
-        throw ApiError.conflict("That firm slug is already in use.");
+        throw ApiError.conflict("This workspace identifier is already in use. Choose another one.");
       }
       throw new Error("Unable to create the firm.");
     }

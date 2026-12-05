@@ -1,0 +1,3 @@
+export const FIRM_NAME_MAX_LENGTH = 200;
+export const FIRM_RETENTION_MIN_DAYS = 30;
+export const FIRM_RETENTION_MAX_DAYS = 3650;

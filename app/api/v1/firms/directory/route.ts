@@ -2,6 +2,10 @@ import { authenticate, requireActiveProfile } from "@/lib/auth";
 import { apiRoute, jsonResponse } from "@/lib/errors";
 import { enforceRateLimit } from "@/lib/ratelimit";
 import type { Firm, Profile } from "@/lib/types";
+import { enabledMailboxProviders } from "@/lib/email/mailbox-config";
+import { activeSenderMailbox } from "@/lib/email/sender-mailbox";
+import { usesDemoDelivery } from "@/lib/transfers/delivery";
+import type { TransferComposerOptions } from "@/lib/transfers/composer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,23 +33,25 @@ export async function GET(request: Request) {
         ? { data: [], error: null }
         : await auth.supabase
             .from("profiles")
-            .select("id, firm_id, full_name")
+            .select("id, firm_id, full_name, email")
             .in("firm_id", firmIds)
             .eq("is_active", true)
             .order("full_name", { ascending: true });
 
     if (membersError) throw new Error("Unable to load directory members.");
 
-    const membersByFirm = new Map<
-      string,
-      Pick<Profile, "id" | "full_name">[]
-    >();
+    const hasEmail = enabledMailboxProviders().length > 0 && Boolean(await activeSenderMailbox(auth.supabase, profile.id));
+    const membersByFirm = new Map<string, TransferComposerOptions["firms"][number]["members"]>();
     for (const member of (members ?? []) as Pick<
       Profile,
-      "id" | "firm_id" | "full_name"
+      "id" | "firm_id" | "full_name" | "email"
     >[]) {
       const list = membersByFirm.get(member.firm_id) ?? [];
-      list.push({ id: member.id, full_name: member.full_name });
+      list.push({
+        id: member.id,
+        full_name: member.full_name,
+        delivery: usesDemoDelivery(member.email) ? "demo" : hasEmail ? "email" : "unavailable",
+      });
       membersByFirm.set(member.firm_id, list);
     }
 

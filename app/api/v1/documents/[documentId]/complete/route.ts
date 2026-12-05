@@ -2,7 +2,8 @@ import { authenticate, requireActiveProfile } from "@/lib/auth";
 import { loadCaseAccess } from "@/lib/access/cases";
 import { ApiError, apiRoute, jsonResponse } from "@/lib/errors";
 import { enforceRateLimit } from "@/lib/ratelimit";
-import { downloadObject } from "@/lib/storage";
+import { deleteObject, downloadObject } from "@/lib/storage";
+import { decryptStoredDocument, documentStorageKey } from "@/lib/storage/document-encryption";
 import { scanPdf } from "@/lib/scan";
 import type { DocumentRecord } from "@/lib/types";
 
@@ -53,6 +54,16 @@ export async function POST(
       bytes = await downloadObject(auth.supabase, document.storage_path);
     } catch {
       throw ApiError.validation("Uploaded object was not found.");
+    }
+
+    if (document.storage_encrypted) {
+      const key = await documentStorageKey(auth.supabase, document.firm_id, document.id);
+      try {
+        bytes = decryptStoredDocument(bytes, key);
+      } catch {
+        await deleteObject(auth.supabase, document.storage_path);
+        throw ApiError.validation("Uploaded object failed encryption verification.");
+      }
     }
 
     if (bytes.length !== document.size_bytes) {

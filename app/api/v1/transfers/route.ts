@@ -5,6 +5,7 @@ import { writeAudit } from "@/lib/audit";
 import { ApiError, apiRoute, jsonResponse } from "@/lib/errors";
 import { enforceRateLimit } from "@/lib/ratelimit";
 import { serializeTransfers } from "@/lib/serializers/transfers";
+import { transferSelection } from "@/lib/transfers/selection";
 import type {
   DocumentRecord,
   Firm,
@@ -15,14 +16,6 @@ import type {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const createSchema = z.object({
-  case_id: z.string().uuid(),
-  to_firm_id: z.string().uuid(),
-  recipient_user_ids: z.array(z.string().uuid()).min(1).max(10),
-  document_ids: z.array(z.string().uuid()).min(1).max(50),
-  message: z.string().trim().max(1000).nullable().optional(),
-});
 
 function unique<T>(items: T[]) {
   return [...new Set(items)];
@@ -103,7 +96,7 @@ export async function POST(request: Request) {
     const profile = requireActiveProfile(auth);
     enforceRateLimit(`user:${profile.id}`, "standard");
 
-    const body = createSchema.parse(await request.json());
+    const body = transferSelection.parse(await request.json());
     if (body.to_firm_id === profile.firm_id) {
       throw ApiError.validation("A transfer must target another firm.");
     }

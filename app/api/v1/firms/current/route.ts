@@ -3,6 +3,7 @@ import { authenticate, requireActiveProfile } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { ApiError, apiRoute, jsonResponse } from "@/lib/errors";
 import { enforceRateLimit } from "@/lib/ratelimit";
+import { FIRM_NAME_MAX_LENGTH, FIRM_RETENTION_MAX_DAYS, FIRM_RETENTION_MIN_DAYS } from "@/lib/firm-settings";
 import type { Firm } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -10,10 +11,10 @@ export const dynamic = "force-dynamic";
 
 const patchSchema = z
   .object({
-    name: z.string().trim().min(1).max(200).optional(),
+    name: z.string().trim().min(1).max(FIRM_NAME_MAX_LENGTH).optional(),
     settings: z
       .object({
-        retention_days: z.number().int().min(30).max(3650).optional(),
+        retention_days: z.number().int().min(FIRM_RETENTION_MIN_DAYS).max(FIRM_RETENTION_MAX_DAYS).optional(),
         watermark_l1: z.boolean().optional(),
         l3_view_only_default: z.boolean().optional(),
       })
@@ -54,7 +55,8 @@ export async function PATCH(request: Request) {
     enforceRateLimit(`user:${profile.id}`, "standard");
 
     const body = patchSchema.parse(await request.json());
-    if (Object.keys(body).length === 0) {
+    const settings = body.settings ?? {};
+    if (body.name === undefined && Object.keys(settings).length === 0) {
       throw ApiError.validation("At least one field is required.");
     }
 
@@ -62,18 +64,21 @@ export async function PATCH(request: Request) {
 
     const update: Record<string, unknown> = {};
     if (body.name) update.name = body.name;
-    if (body.settings) {
-      update.settings = { ...firm.settings, ...body.settings };
+    if (Object.keys(settings).length > 0) {
+      update.settings = { ...firm.settings, ...settings };
     }
 
-    const { data: updated, error } = await auth.supabase
+    let query = auth.supabase
       .from("firms")
       .update(update)
-      .eq("id", profile.firm_id)
+      .eq("id", profile.firm_id);
+    if (update.settings) query = query.eq("settings", JSON.stringify(firm.settings));
+    const { data: updated, error } = await query
       .select("*")
-      .single<Firm>();
+      .maybeSingle<Firm>();
 
     if (error) throw new Error("Unable to update the firm.");
+    if (!updated) throw ApiError.conflict("Firm settings changed while you were saving. Reload and try again.");
 
     await writeAudit(
       auth.supabase,
@@ -82,7 +87,7 @@ export async function PATCH(request: Request) {
         firmId: profile.firm_id,
         action: "firm.updated",
         result: "allow",
-        details: { fields: Object.keys(body) },
+        details: { fields: [...(body.name === undefined ? [] : ["name"]), ...Object.keys(settings)] },
       },
       auth.geography,
     );

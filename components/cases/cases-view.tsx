@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowLeftRight,
   Briefcase,
@@ -25,6 +24,7 @@ import { StatusChip } from "@/components/status-chip";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LinkOpening } from "@/components/ui/link-opening";
 import { Select } from "@/components/ui/select";
 import {
   Table,
@@ -112,7 +112,7 @@ function StatCard({
       )}
     </div>
   );
-  return href ? <Link href={href}>{content}</Link> : content;
+  return href ? <Link href={href} prefetch={false}>{content}</Link> : content;
 }
 
 export function CasesView({
@@ -135,7 +135,6 @@ export function CasesView({
   const [query, setQuery] = React.useState("");
   const [status, setStatus] = React.useState("all");
   const [level, setLevel] = React.useState("all");
-  const router = useRouter();
 
   const source = scope === "mine" ? mine : firmCases;
   const filtered = source.filter((item) => {
@@ -160,7 +159,6 @@ export function CasesView({
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Firm workspace"
         title="Your matters, at a glance"
         description="Review assigned cases, documents, and incoming transfers."
         actions={<NewCaseDialog />}
@@ -175,12 +173,12 @@ export function CasesView({
           tone="border-indigo-100 bg-indigo-50 text-indigo-600"
         />
         <StatCard
-          label="Visible document records"
+          label="Documents"
           value={stats.visibleDocuments}
           hint={
             user.role === "firm_admin"
-              ? "Firm metadata plus exact-clearance content"
-              : `Exact L${user.clearance_level} match only`
+              ? "Listed in your workspace"
+              : `Available at L${user.clearance_level}`
           }
           icon={FileCheck2}
           tone="border-emerald-100 bg-emerald-50 text-emerald-600"
@@ -188,7 +186,7 @@ export function CasesView({
         <StatCard
           label="Pending scans"
           value={stats.pendingScans}
-          hint="Quarantined until clean"
+          hint="Waiting for a safety check"
           icon={ScanLine}
           tone="border-amber-100 bg-amber-50 text-amber-600"
         />
@@ -198,7 +196,7 @@ export function CasesView({
           hint="Awaiting your response"
           icon={ArrowLeftRight}
           tone="border-sky-100 bg-sky-50 text-sky-600"
-          href="/transfers"
+          href="/transfers?tab=incoming"
         />
       </div>
 
@@ -352,17 +350,17 @@ export function CasesView({
               {filtered.map((item) => (
                 <TableRow
                   key={item.id}
-                  className="group cursor-pointer"
-                  onClick={() => router.push(`/cases/${item.id}`)}
+                  className="group relative focus-within:bg-slate-50"
                 >
                   <TableCell>
                     <Link
+                      prefetch={false}
                       href={`/cases/${item.id}`}
-                      className="block min-w-0"
-                      onClick={(event) => event.stopPropagation()}
+                      className="block min-w-0 after:absolute after:inset-0 after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-indigo-500"
                     >
                       <span className="block truncate text-[13px] font-semibold text-slate-900 group-hover:text-indigo-700">
                         {item.title}
+                        <LinkOpening label="Opening case" />
                       </span>
                       <span className="mt-0.5 block font-mono text-[10px] tracking-wide text-slate-400">
                         {item.case_reference}
@@ -399,12 +397,6 @@ export function CasesView({
         )}
       </div>
 
-      <p className="flex items-center gap-1.5 px-1 text-[10px] text-slate-400">
-        <ShieldCheck className="h-3 w-3" aria-hidden />
-        {user.role === "firm_admin"
-          ? "Visibility is computed server-side. Firm metadata is visible for oversight; shared external cases show accepted documents only."
-          : "Visibility is computed server-side. Documents outside your clearance are never listed, counted or hinted at."}
-      </p>
     </div>
   );
 }

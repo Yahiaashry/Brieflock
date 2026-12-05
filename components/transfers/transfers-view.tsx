@@ -2,15 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { LinkOpening } from "@/components/ui/link-opening";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Inbox, Send, ShieldCheck } from "lucide-react";
-import type {
-  CaseStatus,
-  DocumentRecord,
-  Profile,
-  SecurityLevel,
-  TransferWithMeta,
-} from "@/lib/types";
+import { ChevronRight, Inbox, Mail, Send } from "lucide-react";
+import type { TransferWithMeta } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
@@ -28,40 +23,33 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-type ComposerCase = {
-  id: string;
-  title: string;
-  case_reference: string;
-  default_security_level: SecurityLevel;
-  status: CaseStatus;
-  documents: Pick<DocumentRecord, "id" | "filename" | "size_bytes" | "security_level" | "scan_status" | "description" | "uploaded_at">[];
-};
-
-type ComposerFirm = {
-  id: string;
-  name: string;
-  members: Pick<Profile, "id" | "full_name">[];
-};
-
 export function TransfersView({
-  incoming,
-  outgoing,
-  cases,
-  firms,
+  incoming: incomingResult,
+  outgoing: outgoingResult,
   composeCaseId,
+  requestedTab,
 }: {
-  incoming: TransferWithMeta[];
-  outgoing: TransferWithMeta[];
-  cases: ComposerCase[];
-  firms: ComposerFirm[];
+  incoming: TransferWithMeta[] | null;
+  outgoing: TransferWithMeta[] | null;
   composeCaseId: string | null;
+  requestedTab?: "incoming" | "outgoing";
 }) {
+  const incoming = incomingResult ?? [];
+  const outgoing = outgoingResult ?? [];
   const [open, setOpen] = React.useState(Boolean(composeCaseId));
   const [tab, setTab] = React.useState(
-    incoming.length > 0 ? "incoming" : "outgoing",
+    requestedTab ?? (incoming.length > 0 ? "incoming" : "outgoing"),
   );
   const router = useRouter();
   const completedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (requestedTab) setTab(requestedTab);
+  }, [requestedTab]);
+
+  React.useEffect(() => {
+    if (composeCaseId) setOpen(true);
+  }, [composeCaseId]);
 
   function handleOpenChange(next: boolean) {
     setOpen(next);
@@ -70,34 +58,34 @@ export function TransfersView({
       return;
     }
     if (composeCaseId && !completedRef.current) {
-      router.replace("/transfers");
+      router.replace(`/transfers?tab=${tab}`);
     }
   }
-
-  const hasComposableCases = cases.length > 0;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Transfers"
-        description="Send and receive case documents across firms. Access is granted only after acceptance and is always audited."
         actions={
+          <div className="flex flex-wrap gap-2">
+          <Button asChild variant="secondary"><Link href="/settings/mailbox" prefetch={false}><Mail className="h-4 w-4" aria-hidden /> Sending mailbox</Link></Button>
           <Button
             onClick={() => setOpen(true)}
-            disabled={!hasComposableCases}
-            title={
-              hasComposableCases
-                ? undefined
-                : "No clean documents are available at your clearance"
-            }
           >
             <Send className="h-4 w-4" aria-hidden />
             New transfer
           </Button>
+          </div>
         }
       />
 
-      <Tabs defaultValue="incoming" value={tab} onValueChange={setTab}>
+      <Tabs defaultValue="incoming" value={tab} onValueChange={(value) => {
+        if (value !== "incoming" && value !== "outgoing") return;
+        setTab(value);
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", value);
+        window.history.replaceState(null, "", url);
+      }}>
         <TabsList className="h-10">
           <TabsTrigger value="incoming">
             <Inbox className="h-3.5 w-3.5" aria-hidden />
@@ -117,11 +105,16 @@ export function TransfersView({
 
         <TabsContent value="incoming" className="mt-4">
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-            {incoming.length === 0 ? (
+            {incomingResult === null ? (
+              <div className="flex items-center justify-between gap-3 p-4 text-sm" role="alert">
+                Incoming transfers couldn’t load.
+                <Button variant="secondary" onClick={() => router.refresh()}>Try again</Button>
+              </div>
+            ) : incoming.length === 0 ? (
               <EmptyState
                 icon={Inbox}
                 title="No incoming transfers"
-                description="When another firm sends case documents to you, the transfer appears here for review and acceptance."
+                description="Transfers sent to you will appear here."
               />
             ) : (
               <Table>
@@ -148,6 +141,7 @@ export function TransfersView({
                           className="text-[12px] font-medium text-slate-700 group-hover:text-indigo-700"
                         >
                           Transfer · {transfer.case_reference}
+                          <LinkOpening label="Opening transfer" />
                         </Link>
                         <p className="mt-0.5 max-w-[200px] truncate text-[10px] text-slate-400">
                           {transfer.recipients
@@ -164,6 +158,7 @@ export function TransfersView({
                           className="block max-w-[200px] truncate text-[12px] text-slate-700 hover:text-indigo-700"
                         >
                           {transfer.case_title}
+                          <LinkOpening label="Opening transfer" />
                         </Link>
                         <p className="font-mono text-[10px] text-slate-400">
                           {transfer.case_reference}
@@ -209,19 +204,16 @@ export function TransfersView({
 
         <TabsContent value="outgoing" className="mt-4">
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-            {outgoing.length === 0 ? (
+            {outgoingResult === null ? (
+              <div className="flex items-center justify-between gap-3 p-4 text-sm" role="alert">
+                Outgoing transfers couldn’t load.
+                <Button variant="secondary" onClick={() => router.refresh()}>Try again</Button>
+              </div>
+            ) : outgoing.length === 0 ? (
               <EmptyState
                 icon={Send}
                 title="No outgoing transfers"
-                description="Send case documents to another firm with an audited, acceptance-gated transfer."
-                action={
-                  hasComposableCases ? (
-                    <Button size="sm" onClick={() => setOpen(true)}>
-                      <Send className="h-3.5 w-3.5" aria-hidden />
-                      Compose transfer
-                    </Button>
-                  ) : undefined
-                }
+                description="Transfers you send and drafts you save will appear here."
               />
             ) : (
               <Table>
@@ -248,6 +240,7 @@ export function TransfersView({
                           className="text-[12px] font-medium text-slate-700 group-hover:text-indigo-700"
                         >
                           Transfer · {transfer.case_reference}
+                          <LinkOpening label="Opening transfer" />
                         </Link>
                         <p className="mt-0.5 max-w-[200px] truncate text-[10px] text-slate-400">
                           {transfer.recipients
@@ -264,6 +257,7 @@ export function TransfersView({
                           className="block max-w-[200px] truncate text-[12px] text-slate-700 hover:text-indigo-700"
                         >
                           {transfer.case_title}
+                          <LinkOpening label="Opening transfer" />
                         </Link>
                         <p className="font-mono text-[10px] text-slate-400">
                           {transfer.case_reference}
@@ -308,29 +302,15 @@ export function TransfersView({
         </TabsContent>
       </Tabs>
 
-      <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[11px] leading-5 text-slate-500 shadow-xs">
-        <ShieldCheck
-          className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500"
-          aria-hidden
-        />
-        <p>
-          Transfers never grant access on their own. A designated recipient must
-          accept, and then only documents matching their exact clearance become
-          visible. Every send, acceptance, rejection, cancellation and
-          revocation is written to the audit trail.
-        </p>
-      </div>
 
-      <TransferWizard
+      {open && <TransferWizard
         open={open}
         onOpenChange={handleOpenChange}
         onCompleted={() => {
           completedRef.current = true;
         }}
-        cases={cases}
-        firms={firms}
         initialCaseId={composeCaseId}
-      />
+      />}
     </div>
   );
 }

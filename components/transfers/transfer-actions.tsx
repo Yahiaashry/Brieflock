@@ -8,6 +8,11 @@ import { transitionTransferAction } from "@/app/(app)/transfers/actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
+import { TransferKeyInput } from "@/components/transfers/transfer-key-input";
+import { TransferEmailPreview } from "@/components/transfers/transfer-email-preview";
+import { sendTransferFromBrowser } from "@/lib/transfers/send-browser";
+import { validTransferKey } from "@/lib/transfers/key-format";
+import { generateTransferKey } from "@/lib/transfers/delivery-browser";
 
 type ActionKey = "send" | "cancel" | "revoke" | "accept" | "reject";
 
@@ -55,11 +60,14 @@ const actionCopy: Record<
 export function TransferActions({
   transfer,
   user,
+  deliveryBlocked,
 }: {
   transfer: TransferWithMeta;
   user: Profile;
+  deliveryBlocked: boolean;
 }) {
   const [action, setAction] = React.useState<ActionKey | null>(null);
+  const [encryptionKey, setEncryptionKey] = React.useState("");
   const router = useRouter();
   const { toast } = useToast();
 
@@ -75,7 +83,9 @@ export function TransferActions({
 
   async function run() {
     if (!action) return;
-    const result = await transitionTransferAction(transfer.id, action);
+    const result = action === "send"
+      ? await sendTransferFromBrowser(transfer.id, encryptionKey)
+      : await transitionTransferAction(transfer.id, action);
     if (!result.ok) {
       toast({
         title: "Action failed",
@@ -93,7 +103,9 @@ export function TransferActions({
     };
     toast({
       title: messages[action],
-      description: "The change is recorded in the audit trail.",
+      description: action === "send"
+        ? result.emailQueued ? "Email is queued from your connected mailbox." : "Recipients can review the transfer in BriefLock."
+        : "The change is recorded in the audit trail.",
       variant: action === "reject" ? "default" : "success",
     });
     setAction(null);
@@ -130,7 +142,10 @@ export function TransferActions({
         </>
       )}
       {canSend && (
-        <Button size="sm" onClick={() => setAction("send")}>
+        <Button size="sm" onClick={() => {
+          setEncryptionKey(generateTransferKey());
+          setAction("send");
+        }}>
           <Send className="h-3.5 w-3.5" aria-hidden />
           Send transfer
         </Button>
@@ -159,14 +174,30 @@ export function TransferActions({
       <ConfirmDialog
         open={action !== null}
         onOpenChange={(open) => {
-          if (!open) setAction(null);
+          if (!open) {
+            setAction(null);
+            setEncryptionKey("");
+          }
         }}
         title={action ? actionCopy[action].title : ""}
         description={action ? actionCopy[action].description : ""}
         confirmLabel={action ? actionCopy[action].confirmLabel : "Confirm"}
         destructive={action ? actionCopy[action].destructive : false}
+        confirmDisabled={action === "send" && (deliveryBlocked || !validTransferKey(encryptionKey))}
         onConfirm={run}
-      />
+      >
+        {action === "send" && (
+          <>
+            <TransferKeyInput value={encryptionKey} />
+            {deliveryBlocked && <p className="text-xs text-amber-800">Connect a sending mailbox in settings to finish sending this draft.</p>}
+            <TransferEmailPreview input={{
+              case_id: transfer.case_id, to_firm_id: transfer.to_firm_id,
+              recipient_user_ids: transfer.recipient_user_ids, document_ids: transfer.items.map((file) => file.id),
+              message: transfer.message,
+            }} />
+          </>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

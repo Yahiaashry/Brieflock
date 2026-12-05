@@ -25,10 +25,12 @@ export function InviteAcceptForm({
   token,
   preview,
   signedIn,
+  defaultName,
 }: {
   token: string;
   preview: InvitePreview;
   signedIn: boolean;
+  defaultName: string;
 }) {
   const [showPassword, setShowPassword] = useState(false);
   const [state, formAction, pending] = useActionState(
@@ -94,6 +96,9 @@ export function InviteAcceptForm({
                 id="full_name"
                 name="full_name"
                 autoComplete="name"
+                defaultValue={defaultName}
+                minLength={2}
+                maxLength={200}
                 placeholder="Nadia Haddad"
                 className="pl-9"
                 required
@@ -113,6 +118,7 @@ export function InviteAcceptForm({
                 name="password"
                 type={showPassword ? "text" : "password"}
                 autoComplete="new-password"
+                minLength={8}
                 placeholder="At least 8 characters"
                 className="pl-9 pr-10"
                 required

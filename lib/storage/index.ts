@@ -50,6 +50,7 @@ export async function createReadUrl(
 export async function createUploadUrl(
   supabase: SupabaseClient,
   path: string,
+  contentType = "application/pdf",
 ) {
   const { data, error } = await supabase.storage
     .from(CASE_DOCUMENTS_BUCKET)
@@ -62,7 +63,7 @@ export async function createUploadUrl(
   return {
     method: "PUT" as const,
     url: data.signedUrl,
-    headers: { "content-type": "application/pdf" },
+    headers: { "content-type": contentType },
     expires_in: 300,
   };
 }

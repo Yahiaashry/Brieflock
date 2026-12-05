@@ -108,6 +108,7 @@ export interface DocumentRecord {
   firm_id: string;
   filename: string;
   storage_path: string;
+  storage_encrypted?: boolean;
   size_bytes: number;
   mime_type: "application/pdf";
   sha256: string;
@@ -129,6 +130,11 @@ export interface TransferItem {
 }
 
 export interface Transfer {
+  sender_mailbox_id?: string | null;
+  email_protected?: boolean;
+  attachment_delivery?: boolean;
+  sender_key_required?: boolean;
+  recipient_key_delivery?: boolean;
   id: string;
   case_id: string;
   from_firm_id: string;

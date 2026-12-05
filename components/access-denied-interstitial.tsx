@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 type DenialCode =
   | "ACCESS_DENIED"
   | "AUDIT_RESTRICTED"
+  | "FIRM_MEMBERS_RESTRICTED"
+  | "FIRM_SETTINGS_RESTRICTED"
   | "DOWNLOAD_BLOCKED_L3"
   | "CASE_ARCHIVED"
   | "NOT_FOUND"
@@ -18,6 +20,16 @@ const copy: Record<
   AUDIT_RESTRICTED: {
     title: "Audit access is restricted to security personnel.",
     body: "An active Security personnel role is required to review or export your firm's audit history. Firm administrators manage role assignments in Members.",
+    icon: Lock,
+  },
+  FIRM_MEMBERS_RESTRICTED: {
+    title: "Only administrators can manage firm members.",
+    body: "Contact a firm administrator to manage invitations, roles or clearance.",
+    icon: Lock,
+  },
+  FIRM_SETTINGS_RESTRICTED: {
+    title: "Firm settings are restricted to administrators.",
+    body: "Contact a firm administrator to change your workspace settings.",
     icon: Lock,
   },
   ACCESS_DENIED: {

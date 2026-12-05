@@ -3,7 +3,6 @@ import nextWorker from "./.open-next/worker.js";
 const jobs = {
   "03:00": "audit-verify",
   "04:00": "retention",
-  "04:15": "notifications",
   "05:00": "audit-export",
 };
 
@@ -11,8 +10,7 @@ const worker = {
   fetch: nextWorker.fetch,
 
   async scheduled(event, env) {
-    const job = jobs[new Date(event.scheduledTime).toISOString().slice(11, 16)];
-    if (!job) return;
+    const job = jobs[new Date(event.scheduledTime).toISOString().slice(11, 16)] ?? "notifications";
     if (!env.CRON_SECRET) throw new Error("BriefLock cron configuration is missing.");
 
     const response = await env.WORKER_SELF_REFERENCE.fetch(

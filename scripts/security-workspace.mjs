@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createClient } from "@supabase/supabase-js";
+import { encryptDocumentUpload } from "../lib/storage/document-encryption-browser.ts";
 
 function localOrigin(value, label) {
   const url = new URL(value);
@@ -14,6 +15,7 @@ const backend = localOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL, "Supabase");
 const options = { auth: { persistSession: false, autoRefreshToken: false } };
 const admin = createClient(backend, process.env.SUPABASE_SERVICE_ROLE_KEY, options);
 const password = "BurpLocal!2026";
+const encryptionKey = "synthetic-local-transfer-key";
 const output = new URL("../security-fixtures/", import.meta.url);
 const pdf = await readFile(new URL("../public/sample/brieflock-sample.pdf", import.meta.url));
 const checks = [];
@@ -121,7 +123,8 @@ async function document(actor, caseId, filename, level, complete = true) {
   });
   if (!complete) return created;
   assert.equal(new URL(upload.url).origin, backend, "Upload must stay on local Supabase");
-  const response = await fetch(upload.url, { method: upload.method, headers: upload.headers, body: pdf });
+  const encrypted = await encryptDocumentUpload(pdf, upload.encryption_key);
+  const response = await fetch(upload.url, { method: upload.method, headers: upload.headers, body: encrypted });
   assert.ok(response.ok, `Storage upload failed: ${response.status}`);
   const completed = await api(actor, `/documents/${created.id}/complete`, { method: "POST" });
   assert.equal(completed.scan_status, "clean");
@@ -160,7 +163,7 @@ for (const state of ["draft", "sent", "accepted", "rejected", "cancelled", "revo
     }[state];
     for (const action of steps) transfer = await api(
       ["accept", "reject"].includes(action) ? actors.receiver : actors.sender,
-      `/transfers/${transfer.id}/${action}`, { method: "POST" },
+      `/transfers/${transfer.id}/${action}`, { method: "POST", body: action === "send" ? { encryption_key: encryptionKey } : undefined },
     );
   }
   transfers[state] = { id: transfer.id, status: transfer.status, document_id: doc.id };
@@ -174,7 +177,7 @@ let reverse = reverseExisting ?? await api(actors.receiverAdmin, "/transfers", {
   method: "POST", status: 201, body: { case_id: betaCase.id, to_firm_id: firms.alpha.id,
     recipient_user_ids: [actors.level2.id], document_ids: [reverseDoc.id], message: reverseMessage },
 });
-if (!reverseExisting) reverse = await api(actors.receiverAdmin, `/transfers/${reverse.id}/send`, { method: "POST" });
+if (!reverseExisting) reverse = await api(actors.receiverAdmin, `/transfers/${reverse.id}/send`, { method: "POST", body: { encryption_key: encryptionKey } });
 transfers.reverse = { id: reverse.id, status: reverse.status, document_id: reverseDoc.id };
 
 await mkdir(output, { recursive: true });

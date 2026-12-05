@@ -1,7 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { z } from "zod";
-import { appOrigin } from "@/lib/app-origin";
-import { sendTransactionalEmail } from "@/lib/email/transactional";
+import { deliverFirmInvite, INVITE_FIELDS, newInviteToken } from "@/lib/email/firm-invite";
 import { authenticate, requireActiveProfile } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { ApiError, apiRoute, jsonResponse } from "@/lib/errors";
@@ -26,9 +25,7 @@ export async function GET(request: Request) {
 
     const { data, error } = await auth.supabase
       .from("invites")
-      .select(
-        "id, firm_id, email, role, clearance_level, created_by, created_at, expires_at, accepted_at",
-      )
+      .select(INVITE_FIELDS)
       .eq("firm_id", profile.firm_id)
       .is("accepted_at", null)
       .gt("expires_at", new Date().toISOString())
@@ -52,22 +49,41 @@ export async function POST(request: Request) {
     enforceRateLimit(`user:${profile.id}`, "auth");
 
     const body = inviteSchema.parse(await request.json());
-    const token = randomBytes(32).toString("hex");
-    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const email = body.email.toLowerCase();
+    const { data: member, error: memberError } = await auth.supabase
+      .from("profiles")
+      .select("id")
+      .eq("firm_id", profile.firm_id)
+      .eq("email", email)
+      .maybeSingle();
+    if (memberError) throw new Error("Unable to check existing membership.");
+    if (member) throw ApiError.conflict("This email already belongs to a firm member.");
+
+    const { data: pending, error: pendingError } = await auth.supabase
+      .from("invites")
+      .select("id")
+      .eq("firm_id", profile.firm_id)
+      .eq("email", email)
+      .is("accepted_at", null)
+      .gt("expires_at", new Date().toISOString())
+      .limit(1)
+      .maybeSingle();
+    if (pendingError) throw new Error("Unable to check pending invitations.");
+    if (pending) throw ApiError.conflict("This email has a pending invitation. Resend it or revoke it to assign a different role or clearance.");
+
+    const { token, tokenHash } = newInviteToken();
 
     const { data: invite, error } = await auth.supabase
       .from("invites")
       .insert({
         firm_id: profile.firm_id,
-        email: body.email.toLowerCase(),
+        email,
         role: body.role,
         clearance_level: body.clearance_level,
         token_hash: tokenHash,
         created_by: profile.id,
       })
-      .select(
-        "id, firm_id, email, role, clearance_level, created_by, created_at, expires_at, accepted_at",
-      )
+      .select(INVITE_FIELDS)
       .single<Invite>();
 
     if (error) throw new Error("Unable to create the invite.");
@@ -82,28 +98,17 @@ export async function POST(request: Request) {
         details: {
           type: "invite_created",
           invite_id: invite.id,
-          email_hash: createHash("sha256")
-            .update(body.email.toLowerCase())
-            .digest("hex"),
+          email_hash: createHash("sha256").update(email).digest("hex"),
         },
       },
       auth.geography,
     );
 
-    const url = new URL("/invite/accept", appOrigin());
-    url.searchParams.set("token", token);
-    const delivery = await sendTransactionalEmail({
-      to: invite.email,
-      subject: "You have an invitation to BriefLock",
-      text: `Accept your firm's invitation to BriefLock: ${url.toString()}\n\nThe link expires in seven days.`,
-      idempotencyKey: `firm-invite/${invite.id}`,
-    });
+    const delivery = await deliverFirmInvite(invite, token, invite.id);
 
     return jsonResponse(
       {
-        invite,
-        delivery,
-        ...(delivery !== "sent" ? { invite_url: url.toString() } : {}),
+        ...delivery,
         ...(process.env.NODE_ENV !== "production" ? { invite_token: token } : {}),
       },
       request,

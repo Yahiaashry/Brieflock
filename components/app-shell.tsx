@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   ArrowLeftRight,
   Bell,
@@ -22,6 +22,7 @@ import type { Profile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { initials } from "@/lib/format";
 import { BrandMark } from "@/components/brand-mark";
+import { WorkspaceSearch } from "@/components/workspace-search";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,6 +31,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { signOutAction } from "@/app/(auth)/actions";
 
 interface NavItem {
@@ -92,12 +94,8 @@ function NavContent({
 
       <div className="px-3">
         <div className="rounded-xl border border-white/8 bg-white/[0.04] px-3 py-2.5">
-          <p className="truncate text-[11px] font-medium text-slate-300">
+          <p className="truncate text-sm font-medium text-slate-200">
             {firmName}
-          </p>
-          <p className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
-            <ShieldCheck className="h-3 w-3 text-emerald-400/80" aria-hidden />
-            Firm workspace · audited
           </p>
         </div>
       </div>
@@ -122,7 +120,9 @@ function NavContent({
                     <li key={item.href}>
                       <Link
                         href={item.href}
+                        prefetch={false}
                         onClick={onNavigate}
+                        aria-current={active ? "page" : undefined}
                         className={cn(
                           "group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors",
                           active
@@ -179,13 +179,6 @@ function NavContent({
               L{user.clearance_level}
             </span>
           </div>
-          <p className="mt-2 text-[12px] font-medium text-slate-200">
-            {levelNames[user.clearance_level]}
-          </p>
-          <p className="mt-1 text-[10px] leading-4 text-slate-500">
-            Exact-match access. Only L{user.clearance_level} documents open for
-            you — never a level above or below.
-          </p>
         </div>
       </div>
     </div>
@@ -204,30 +197,11 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
-  const [query, setQuery] = React.useState("");
-  const searchRef = React.useRef<HTMLInputElement>(null);
-  const router = useRouter();
   const pathname = usePathname();
 
   React.useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
-
-  React.useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
-      const typing =
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.isContentEditable;
-      if (event.key === "/" && !typing) {
-        event.preventDefault();
-        searchRef.current?.focus();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   React.useEffect(() => {
     document.body.style.overflow = mobileOpen ? "hidden" : "";
@@ -236,16 +210,9 @@ export function AppShell({
     };
   }, [mobileOpen]);
 
-  function submitSearch(event: React.FormEvent) {
-    event.preventDefault();
-    const trimmed = query.trim();
-    if (!trimmed) return;
-    router.push(`/search?q=${encodeURIComponent(trimmed)}`);
-  }
-
   return (
     <div className="min-h-dvh bg-canvas">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 bg-navy lg:block">
+      <aside className="theme-ink fixed inset-y-0 left-0 z-30 hidden w-64 bg-navy lg:block">
         <NavContent
           user={user}
           firmName={firmName}
@@ -261,7 +228,7 @@ export function AppShell({
             className="absolute inset-0 bg-ink-950/60 backdrop-blur-sm"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="absolute inset-y-0 left-0 w-72 bg-navy shadow-2xl">
+          <aside className="theme-ink absolute inset-y-0 left-0 w-72 bg-navy shadow-2xl">
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
@@ -291,33 +258,10 @@ export function AppShell({
             <Menu className="h-5 w-5" />
           </button>
 
-          <form
-            onSubmit={submitSearch}
-            className="relative hidden max-w-md flex-1 sm:block"
-          >
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-              aria-hidden
-            />
-            <input
-              ref={searchRef}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search cases and documents…"
-              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/80 pl-9 pr-12 text-[13px] text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/15"
-              aria-label="Search cases and documents"
-            />
-            <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-              /
-            </kbd>
-          </form>
+          <WorkspaceSearch key={pathname} clearance={user.clearance_level} />
 
-          <div className="flex flex-1 items-center justify-end gap-1.5 sm:flex-none">
-            <span className="mr-2 hidden items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-slate-400 xl:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              Audit chain live
-            </span>
-
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ThemeToggle />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
@@ -335,7 +279,7 @@ export function AppShell({
                 <DropdownMenuLabel>Notifications</DropdownMenuLabel>
                 {incomingCount > 0 ? (
                   <DropdownMenuItem asChild>
-                    <Link href="/transfers" className="cursor-pointer">
+                    <Link href="/transfers?tab=incoming" prefetch={false} className="cursor-pointer">
                       <ArrowLeftRight className="h-4 w-4" />
                       <span>
                         {incomingCount} incoming transfer
@@ -367,7 +311,7 @@ export function AppShell({
                   className="flex items-center gap-2 rounded-lg py-1 pl-1 pr-2 transition-colors hover:bg-slate-100"
                   aria-label="Account menu"
                 >
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-slate-700 to-slate-900 text-[11px] font-semibold text-white">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-ink-700 to-ink-900 text-[11px] font-semibold text-white">
                     {initials(user.full_name)}
                   </span>
                   <span className="hidden text-left md:block">
@@ -401,19 +345,23 @@ export function AppShell({
                   </div>
                 </div>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem asChild>
-                  <Link href="/members" className="cursor-pointer">
-                    <Users className="h-4 w-4" />
-                    Firm members
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link href="/settings" className="cursor-pointer">
-                    <Settings className="h-4 w-4" />
-                    Firm settings
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
+                {user.role === "firm_admin" && (
+                  <>
+                    <DropdownMenuItem asChild>
+                      <Link href="/members" className="cursor-pointer">
+                        <Users className="h-4 w-4" />
+                        Firm members
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild>
+                      <Link href="/settings" className="cursor-pointer">
+                        <Settings className="h-4 w-4" />
+                        Firm settings
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 <DropdownMenuItem
                   onSelect={() => {
                     void signOutAction();

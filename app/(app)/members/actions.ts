@@ -41,6 +41,20 @@ export async function inviteMemberAction(input: {
   }
 }
 
+export async function resendInviteAction(
+  inviteId: string,
+): Promise<MemberActionResult & { inviteUrl?: string }> {
+  try {
+    const result = await serverApi<{ invite_url?: string }>(`/firms/invites/${inviteId}`, {
+      method: "POST",
+    });
+    revalidateMemberSurfaces();
+    return { ok: true, inviteUrl: result.invite_url };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
 export async function changeMemberRoleAction(
   userId: string,
   role: Role,

@@ -90,6 +90,8 @@ export type DocumentDecision =
       caseRecord: CaseRecord;
       firm: Firm;
       grant: "firm" | "transfer";
+      encryptedTransferId?: string;
+      senderKeyRequired?: boolean;
     }
   | { allow: false; notFound: true }
   | {
@@ -111,6 +113,7 @@ export async function decideDocumentAccess(
   profile: Profile,
   documentId: string,
   intent: AccessIntent,
+  transferId?: string,
 ): Promise<DocumentDecision> {
   const { data: documentRow, error: documentError } = await supabase
     .from("documents")
@@ -131,21 +134,31 @@ export async function decideDocumentAccess(
 
   const sameFirm = document.firm_id === profile.firm_id;
   let acceptedTransferGrant = false;
+  let encryptedTransferId: string | undefined;
+  let senderKeyRequired: boolean | undefined;
 
   if (!sameFirm) {
-    const { data: grants, error: grantError } = await supabase
+    let grantsQuery = supabase
       .from("transfers")
-      .select("id, transfer_items!inner(document_id)")
+      .select("id, email_protected, sender_key_required, transfer_items!inner(document_id)")
       .eq("status", "accepted")
+      .eq("to_firm_id", profile.firm_id)
       .eq("transfer_items.document_id", document.id)
       .contains("recipient_user_ids", [profile.id])
+      .order("sent_at", { ascending: false })
       .limit(1);
+    if (transferId) grantsQuery = grantsQuery.eq("id", transferId);
+    const { data: grants, error: grantError } = await grantsQuery;
 
     if (grantError) {
       throw new Error("Unable to resolve transfer access.");
     }
 
     acceptedTransferGrant = (grants?.length ?? 0) > 0;
+    if (grants?.[0]?.email_protected) {
+      encryptedTransferId = grants[0].id;
+      senderKeyRequired = grants[0].sender_key_required;
+    }
   }
 
   if (!sameFirm && !acceptedTransferGrant) {
@@ -209,6 +222,8 @@ export async function decideDocumentAccess(
     caseRecord,
     firm: firmRow,
     grant: sameFirm ? "firm" : "transfer",
+    encryptedTransferId,
+    senderKeyRequired,
   };
 }
 

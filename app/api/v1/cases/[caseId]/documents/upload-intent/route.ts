@@ -4,6 +4,7 @@ import { loadCaseAccess } from "@/lib/access/cases";
 import { ApiError, apiRoute, jsonResponse } from "@/lib/errors";
 import { enforceRateLimit } from "@/lib/ratelimit";
 import { createUploadUrl, storagePath } from "@/lib/storage";
+import { documentStorageKey } from "@/lib/storage/document-encryption";
 import type { DocumentRecord } from "@/lib/types";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MESSAGE } from "@/lib/upload-limit";
 
@@ -66,8 +67,9 @@ export async function POST(
       firmId: access.caseRecord.firm_id,
       caseId,
       documentId,
-      filename: body.filename,
+      filename: "document.enc",
     });
+    const key = await documentStorageKey(auth.supabase, access.caseRecord.firm_id, documentId, true);
 
     const { data: document, error } = await auth.supabase
       .from("documents")
@@ -77,6 +79,7 @@ export async function POST(
         firm_id: access.caseRecord.firm_id,
         filename: body.filename,
         storage_path: path,
+        storage_encrypted: true,
         size_bytes: body.size_bytes,
         mime_type: "application/pdf",
         sha256: "0".repeat(64),
@@ -92,9 +95,9 @@ export async function POST(
     if (error) throw new Error("Unable to create the upload record.");
 
     try {
-      const upload = await createUploadUrl(auth.supabase, path);
+      const upload = await createUploadUrl(auth.supabase, path, "application/octet-stream");
       return jsonResponse(
-        { document, upload },
+        { document, upload: { ...upload, encryption_key: key.toString("hex") } },
         request,
         { status: 201 },
       );

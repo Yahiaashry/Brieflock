@@ -12,12 +12,15 @@ export async function GET(request: Request) {
     const profile = requireActiveProfile(auth);
     enforceRateLimit(`user:${profile.id}`, "standard");
 
-    const { data, error } = await auth.supabase
+    let query = auth.supabase
       .from("profiles")
       .select("*")
       .eq("firm_id", profile.firm_id)
-      .order("full_name", { ascending: true })
-      .returns<Profile[]>();
+      .order("full_name", { ascending: true });
+    if (new URL(request.url).searchParams.get("status") === "active") {
+      query = query.eq("is_active", true);
+    }
+    const { data, error } = await query.returns<Profile[]>();
 
     if (error) throw new Error("Unable to load firm members.");
 

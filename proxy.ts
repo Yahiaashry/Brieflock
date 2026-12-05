@@ -17,7 +17,7 @@ function supabaseConnectSources() {
     "wss://*.supabase.co",
   ]);
 
-  const configured = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const { NEXT_PUBLIC_SUPABASE_URL: configured } = process.env;
   if (configured) {
     try {
       const url = new URL(configured);
@@ -101,7 +101,11 @@ export async function proxy(request: NextRequest) {
   const nonce = crypto.randomUUID();
   const csp = contentSecurityPolicy(nonce);
   const { pathname, search } = request.nextUrl;
-  const canonicalOrigin = process.env.NEXT_PUBLIC_APP_URL;
+  const {
+    NEXT_PUBLIC_APP_URL: canonicalOrigin,
+    NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: supabaseAnonKey,
+  } = process.env;
   if (process.env.VERCEL_ENV === "production" &&
       canonicalOrigin && (request.method === "GET" || request.method === "HEAD")) {
     const canonicalUrl = new URL(canonicalOrigin);
@@ -123,8 +127,8 @@ export async function proxy(request: NextRequest) {
   }
 
   const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    supabaseUrl!,
+    supabaseAnonKey!,
     {
       cookies: {
         getAll() {

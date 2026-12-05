@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { ToastProvider } from "@/components/ui/toast";
 import "./globals.css";
 
@@ -12,11 +13,12 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  const theme = (await cookies()).get("brieflock-theme")?.value === "dark" ? "dark" : "light";
   return (
-    <html lang="en">
+    <html lang="en" data-theme={theme}>
       <body>
         <ToastProvider>{children}</ToastProvider>
       </body>

@@ -22,6 +22,7 @@ export default defineConfig([
     ".wrangler/**",
     "out/**",
     "build/**",
+    "test-results/**",
     "next-env.d.ts",
     "public/viewer/**",
   ]),

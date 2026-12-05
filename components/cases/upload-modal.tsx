@@ -16,6 +16,7 @@ import {
 } from "@/app/(app)/cases/actions";
 import type { SecurityLevel } from "@/lib/types";
 import { formatBytes } from "@/lib/format";
+import { encryptDocumentUpload } from "@/lib/storage/document-encryption-browser";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, MAX_UPLOAD_MESSAGE } from "@/lib/upload-limit";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -125,10 +126,11 @@ export function UploadModal({
 
     setProgress(20);
     try {
+      const encrypted = await encryptDocumentUpload(await file.arrayBuffer(), created.upload.encryption_key);
       const uploaded = await fetch(created.upload.url, {
         method: created.upload.method,
         headers: created.upload.headers,
-        body: file,
+        body: encrypted,
       });
       if (!uploaded.ok) throw new Error(`HTTP ${uploaded.status}`);
     } catch {
@@ -182,8 +184,7 @@ export function UploadModal({
         <DialogHeader>
           <DialogTitle>Upload a document</DialogTitle>
           <DialogDescription>
-            The file goes directly to the private bucket. It remains
-            quarantined until the scan gate releases it.
+            BriefLock encrypts the PDF with AES-256-GCM before upload and checks it before making it available.
           </DialogDescription>
         </DialogHeader>
 
@@ -336,7 +337,7 @@ export function UploadModal({
                   {file?.name}
                 </p>
                 <p className="text-[11px] text-slate-400">
-                  Uploading directly to the private bucket…
+                  Encrypting and uploading…
                 </p>
               </div>
               <span className="font-mono text-[12px] font-semibold text-indigo-600">
@@ -350,7 +351,7 @@ export function UploadModal({
               />
             </div>
             <p className="text-[10px] text-slate-400">
-              Bytes never traverse the application server.
+              The encrypted PDF goes directly to private storage.
             </p>
           </div>
         )}

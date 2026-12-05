@@ -11,6 +11,7 @@ import {
   Timer,
 } from "lucide-react";
 import type { Firm, Profile } from "@/lib/types";
+import { FIRM_NAME_MAX_LENGTH, FIRM_RETENTION_MAX_DAYS, FIRM_RETENTION_MIN_DAYS } from "@/lib/firm-settings";
 import { formatDate, initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { updateFirmSettingsAction } from "@/app/(app)/settings/actions";
@@ -63,7 +64,7 @@ function ToggleRow({
       >
         <span
           className={cn(
-            "absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform",
+            "absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-[#fff] shadow-sm transition-transform",
             checked ? "translate-x-[18px]" : "translate-x-0",
           )}
         />
@@ -75,9 +76,11 @@ function ToggleRow({
 export function SettingsView({
   firm,
   user,
+  signedUrlTtl,
 }: {
   firm: Firm;
   user: Profile;
+  signedUrlTtl: number;
 }) {
   const [name, setName] = React.useState(firm.name);
   const [retention, setRetention] = React.useState(
@@ -104,7 +107,7 @@ export function SettingsView({
 
   const dirty =
     name.trim() !== firm.name ||
-    retention !== String(firm.settings.retention_days) ||
+    Number(retention) !== firm.settings.retention_days ||
     watermarkL1 !== firm.settings.watermark_l1 ||
     l3ViewOnly !== firm.settings.l3_view_only_default;
 
@@ -122,17 +125,17 @@ export function SettingsView({
       setError("A firm name is required.");
       return;
     }
-    if (!Number.isInteger(days) || days < 1 || days > 3650) {
-      setError("Retention must be a whole number between 1 and 3650 days.");
+    if (!Number.isInteger(days) || days < FIRM_RETENTION_MIN_DAYS || days > FIRM_RETENTION_MAX_DAYS) {
+      setError(`Retention must be a whole number between ${FIRM_RETENTION_MIN_DAYS} and ${FIRM_RETENTION_MAX_DAYS} days.`);
       return;
     }
     setPending(true);
     setError(null);
     const result = await updateFirmSettingsAction({
-      name: name.trim(),
-      retention_days: days,
-      watermark_l1: watermarkL1,
-      l3_view_only_default: l3ViewOnly,
+      ...(name.trim() !== firm.name && { name: name.trim() }),
+      ...(days !== firm.settings.retention_days && { retention_days: days }),
+      ...(watermarkL1 !== firm.settings.watermark_l1 && { watermark_l1: watermarkL1 }),
+      ...(l3ViewOnly !== firm.settings.l3_view_only_default && { l3_view_only_default: l3ViewOnly }),
     });
     setPending(false);
     if (!result.ok) {
@@ -176,7 +179,7 @@ export function SettingsView({
       />
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[11px] text-rose-700">
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[11px] text-rose-700">
           {error}
         </div>
       )}
@@ -197,7 +200,8 @@ export function SettingsView({
                   id="firm-name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  maxLength={120}
+                  maxLength={FIRM_NAME_MAX_LENGTH}
+                  disabled={pending}
                 />
                 <p className="text-[10px] text-slate-400">
                   Shown in the workspace sidebar and on transfer records.
@@ -232,8 +236,8 @@ export function SettingsView({
                 disabled={pending}
               />
               <ToggleRow
-                label="New cases default to view-only L3 downloads"
-                description="Case creators can change this per case. Existing cases keep their current download policy."
+                label="Default new cases to view-only for L3 documents"
+                description="Firm administrators can override the download policy on each case."
                 checked={l3ViewOnly}
                 onChange={setL3ViewOnly}
                 disabled={pending}
@@ -258,15 +262,15 @@ export function SettingsView({
               <Input
                 id="retention-days"
                 type="number"
-                min={1}
-                max={3650}
+                min={FIRM_RETENTION_MIN_DAYS}
+                max={FIRM_RETENTION_MAX_DAYS}
                 value={retention}
+                disabled={pending}
                 onChange={(event) => setRetention(event.target.value)}
               />
               <p className="text-[10px] leading-4 text-slate-400">
-                Applied to new cases unless a case sets its own retention.
-                Documents in cases under legal hold are skipped by retention
-                sweeps.
+                Applies to all cases using the firm default, including existing cases.
+                Retention sweeps skip cases under legal hold.
               </p>
             </div>
           </div>
@@ -281,7 +285,7 @@ export function SettingsView({
               </p>
             </div>
             <div className="mt-4 flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-slate-700 to-slate-900 text-[11px] font-semibold text-white">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-ink-700 to-ink-900 text-[11px] font-semibold text-white">
                 {initials(user.full_name)}
               </span>
               <div className="min-w-0">
@@ -328,15 +332,15 @@ export function SettingsView({
                   className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500"
                   aria-hidden
                 />
-                Signed URLs expire after 60 seconds and are issued only after an
-                audit entry is written.
+                Signed document URLs expire after {signedUrlTtl} seconds. Each
+                issued URL is recorded in the audit trail.
               </li>
               <li className="flex gap-2">
                 <ShieldCheck
                   className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500"
                   aria-hidden
                 />
-                Settings changes are append-only and attributed to your account.
+                Settings changes are attributed to your account in the audit trail.
               </li>
             </ul>
           </div>

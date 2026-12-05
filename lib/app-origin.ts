@@ -3,7 +3,8 @@ export function appOrigin() {
     return `https://${process.env.VERCEL_URL}`;
   }
 
-  return process.env.NEXT_PUBLIC_APP_URL ??
+  const { NEXT_PUBLIC_APP_URL } = process.env;
+  return NEXT_PUBLIC_APP_URL ??
     (process.env.VERCEL_URL
       ? `https://${process.env.VERCEL_URL}`
       : `http://localhost:${process.env.PORT ?? 3000}`);

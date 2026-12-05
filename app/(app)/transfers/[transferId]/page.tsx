@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import {
   ArrowLeftRight,
   Check,
@@ -19,6 +20,7 @@ import { LevelBadge } from "@/components/level-badge";
 import { ScanChip } from "@/components/scan-chip";
 import { StatusChip } from "@/components/status-chip";
 import { TransferActions } from "@/components/transfers/transfer-actions";
+import { RecipientTransferKey } from "@/components/transfers/recipient-transfer-key";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -29,18 +31,30 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { requireServerProfile } from "@/lib/auth/server";
-import { serverApi, ApiClientError } from "@/lib/api/server";
-import type { CaseRecord, DocumentRecord } from "@/lib/types";
+import { loadCaseAccess } from "@/lib/access/cases";
+import { loadTransferDetail } from "@/lib/access/transfers";
+import { enforceRateLimit } from "@/lib/ratelimit";
+import { enabledMailboxProviders } from "@/lib/email/mailbox-config";
+import { activeSenderMailbox } from "@/lib/email/sender-mailbox";
+import { adminClient } from "@/lib/supabase/admin";
+import { usesDemoDelivery } from "@/lib/transfers/delivery";
 
 type Params = { params: Promise<{ transferId: string }> };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const loadDetail = cache(async (transferId: string) => {
+  if (!UUID_RE.test(transferId)) return null;
+  const { profile: user } = await requireServerProfile();
+  enforceRateLimit(`user:${user.id}`, "standard");
+  const transfer = await loadTransferDetail(adminClient(), user, transferId);
+  return transfer ? { user, transfer } : null;
+});
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { transferId } = await params;
   try {
-    const transfer = await serverApi<TransferWithMeta>(
-      `/transfers/${transferId}`,
-    );
-    return { title: `Transfer ${transfer.case_reference}` };
+    const detail = await loadDetail(transferId);
+    return { title: detail ? `Transfer ${detail.transfer.case_reference}` : "Transfer" };
   } catch {
     return { title: "Transfer" };
   }
@@ -76,30 +90,27 @@ function timelineFor(transfer: TransferWithMeta) {
 
 export default async function TransferDetailPage({ params }: Params) {
   const { transferId } = await params;
-  const { profile: user } = await requireServerProfile();
-
-  let transfer: TransferWithMeta;
-  try {
-    transfer = await serverApi<TransferWithMeta>(`/transfers/${transferId}`);
-  } catch (error) {
-    if (error instanceof ApiClientError && error.status === 404) notFound();
-    throw error;
-  }
+  const detail = await loadDetail(transferId);
+  if (!detail) notFound();
+  const { user, transfer } = detail;
 
   const outgoing = transfer.from_firm_id === user.firm_id;
   const incoming = transfer.to_firm_id === user.firm_id;
 
-  let caseItem: CaseRecord | null = null;
-  let visibleIds = new Set<string>();
-  try {
-    caseItem = await serverApi<CaseRecord>(`/cases/${transfer.case_id}`);
-    const visible = await serverApi<{ data: Pick<DocumentRecord, "id">[] }>(
-      `/cases/${transfer.case_id}/documents?scope=mine&limit=100`,
-    );
-    visibleIds = new Set(visible.data.map((document) => document.id));
-  } catch {
-    caseItem = null;
-  }
+  const caseAccess = outgoing || transfer.status === "accepted"
+    ? await loadCaseAccess(adminClient(), user, transfer.case_id)
+    : null;
+  const caseItem = caseAccess?.caseRecord;
+  const canViewCaseFiles = Boolean(caseAccess?.membership);
+  const visibleIds = new Set(transfer.items.filter((file) =>
+    canViewCaseFiles && file.security_level === user.clearance_level && file.scan_status === "clean" &&
+    !file.superseded && !file.purge_claimed_at && !file.purged_at,
+  ).map((file) => file.id));
+  const needsCode = incoming && transfer.email_protected;
+  const needsSendingMailbox = outgoing && transfer.status === "draft" &&
+    transfer.recipients.some((recipient) => !usesDemoDelivery(recipient.email));
+  const deliveryBlocked = needsSendingMailbox &&
+    (enabledMailboxProviders().length === 0 || !await activeSenderMailbox(adminClient(), user.id));
 
   const senderName = transfer.created_by_name;
   const timeline = timelineFor(transfer);
@@ -110,7 +121,7 @@ export default async function TransferDetailPage({ params }: Params) {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-        <Link href="/transfers" className="transition-colors hover:text-slate-600">
+        <Link href={`/transfers?tab=${incoming ? "incoming" : "outgoing"}`} prefetch={false} className="transition-colors hover:text-slate-600">
           Transfers
         </Link>
         <ChevronRight className="h-3 w-3" aria-hidden />
@@ -123,7 +134,7 @@ export default async function TransferDetailPage({ params }: Params) {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
-              Transfer · {transfer.case_reference}
+              {transfer.case_title}
             </h1>
             <StatusChip status={transfer.status} />
             <span className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.08em] text-slate-500">
@@ -155,19 +166,20 @@ export default async function TransferDetailPage({ params }: Params) {
             </span>
           </div>
         </div>
-        <TransferActions transfer={transfer} user={user} />
+        <TransferActions transfer={transfer} user={user} deliveryBlocked={deliveryBlocked} />
       </div>
+
+      {deliveryBlocked && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This draft is saved. <Link href="/settings/mailbox" prefetch={false} className="font-medium underline">Connect a sending mailbox</Link> before sending.</p>}
 
       {incoming && transfer.status === "sent" && (
         <div className="flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3">
           <Clock className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" aria-hidden />
           <div>
             <p className="text-[12px] font-medium text-indigo-900">
-              Your response is required.
+              Accept or decline this transfer
             </p>
             <p className="text-[11px] leading-5 text-indigo-700">
-              Review the documents below. Accepting grants external case access
-              for the selected documents that exactly match your clearance.
+              {transfer.recipient_key_delivery ? "Accept to get the encryption key for the files." : transfer.sender_key_required ? "After accepting, enter the encryption key shared by the sender to open the files." : transfer.attachment_delivery ? "Accept to receive the unlock code by email." : needsCode ? "After accepting, use the code from your email to open the files you have permission to view." : "Accept to open files at your clearance level."}
             </p>
           </div>
         </div>
@@ -182,12 +194,10 @@ export default async function TransferDetailPage({ params }: Params) {
             />
             <div>
               <p className="text-[12px] font-medium text-emerald-900">
-                Access granted.
+                {needsCode && !transfer.sender_key_required ? "Use your email code to open a file" : "Transfer accepted"}
               </p>
               <p className="text-[11px] leading-5 text-emerald-700">
-                {matchingItems} of {transfer.items.length} transferred document
-                {transfer.items.length === 1 ? "" : "s"} match your clearance
-                and are available in the case.
+                {matchingItems} of {transfer.items.length} files available to you.
               </p>
             </div>
           </div>
@@ -199,6 +209,9 @@ export default async function TransferDetailPage({ params }: Params) {
         </div>
       )}
 
+      {incoming && transfer.status === "accepted" && transfer.recipient_key_delivery &&
+        transfer.recipient_user_ids.includes(user.id) && <RecipientTransferKey transferId={transferId} />}
+
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-5">
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
@@ -208,9 +221,7 @@ export default async function TransferDetailPage({ params }: Params) {
                   Documents in this transfer
                 </p>
                 <p className="text-[10px] text-slate-400">
-                  {transfer.items.length} file
-                  {transfer.items.length === 1 ? "" : "s"} · access follows
-                  exact-match clearance
+                  {transfer.items.length} {transfer.items.length === 1 ? "file" : "files"}
                 </p>
               </div>
               {caseItem && (
@@ -280,10 +291,11 @@ export default async function TransferDetailPage({ params }: Params) {
                       <TableCell>
                         {visible ? (
                           <Link
-                            href={`/cases/${transfer.case_id}/documents/${document.id}`}
+                            href={`/cases/${transfer.case_id}/documents/${document.id}${needsCode ? `?transfer=${transfer.id}` : ""}`}
+                            prefetch={false}
                             className="text-[11px] font-medium text-indigo-600 hover:text-indigo-800"
                           >
-                            Open
+                            {needsCode ? "Unlock" : "Open"}
                           </Link>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
@@ -299,31 +311,13 @@ export default async function TransferDetailPage({ params }: Params) {
             </Table>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          {transfer.message && <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
             <p className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-800">
               <MessageSquare className="h-3.5 w-3.5 text-slate-400" aria-hidden />
               Message
             </p>
-            {transfer.message ? (
-              <p className="mt-2 whitespace-pre-wrap text-[12px] leading-6 text-slate-600">
-                {transfer.message}
-              </p>
-            ) : (
-              <p className="mt-2 text-[11px] text-slate-400">
-                No message was included with this transfer.
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[10px] leading-5 text-slate-500 shadow-xs">
-            <ShieldCheck
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-500"
-              aria-hidden
-            />
-            A transfer never overrides document levels. Recipients see only
-            transferred documents whose level exactly matches their clearance,
-            and access can be revoked at any time by the sending firm.
-          </div>
+            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{transfer.message}</p>
+          </div>}
         </div>
 
         <div className="space-y-5">

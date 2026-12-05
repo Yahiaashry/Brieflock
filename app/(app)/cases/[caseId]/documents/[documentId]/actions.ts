@@ -2,9 +2,7 @@
 
 import { serverApi, ApiClientError } from "@/lib/api/server";
 
-interface ContentAuthorization {
-  signed_url: string;
-}
+type ContentAuthorization = { signed_url: string } | { encrypted_transfer_id: string };
 
 export async function requestDownloadAction(
   documentId: string,
@@ -13,6 +11,7 @@ export async function requestDownloadAction(
     const result = await serverApi<ContentAuthorization>(
       `/documents/${documentId}/content?disposition=download`,
     );
+    if ("encrypted_transfer_id" in result) return { ok: false, code: "UNLOCK_REQUIRED" };
     return { ok: true, url: result.signed_url };
   } catch (error) {
     return {

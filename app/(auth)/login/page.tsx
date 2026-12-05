@@ -10,12 +10,13 @@ export const metadata: Metadata = { title: "Sign in" };
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; link?: string }>;
+  searchParams: Promise<{ next?: string; link?: string; mode?: string; password?: string }>;
 }) {
   const params = await searchParams;
   const nextPath = signInDestination(params.next);
+  const startRecovery = params.mode === "recovery";
   const auth = await getServerAuth();
-  if (auth.user && auth.accessToken) {
+  if (!startRecovery && auth.user && auth.accessToken) {
     if (auth.profile?.is_active) redirect(nextPath);
     if (!auth.profile) {
       redirect(nextPath.startsWith("/invite/accept?") ? nextPath : "/firm-setup");
@@ -23,5 +24,11 @@ export default async function LoginPage({
   }
   const linkError = params.link === "browser" ? "browser" :
     params.link === "invalid" ? "invalid" : undefined;
-  return <LoginForm nextPath={nextPath} linkError={linkError} usernameSignup={demoSignupEnabled()} />;
+  return <LoginForm
+    nextPath={nextPath}
+    linkError={linkError}
+    usernameSignup={demoSignupEnabled()}
+    startRecovery={startRecovery}
+    passwordUpdated={params.password === "updated"}
+  />;
 }

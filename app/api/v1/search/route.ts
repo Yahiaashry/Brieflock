@@ -1,7 +1,10 @@
 import { authenticate, requireActiveProfile } from "@/lib/auth";
+import { getServerAuth } from "@/lib/auth/server";
 import { acceptedTransferDocumentIds } from "@/lib/access/transfers";
 import { ApiError, apiRoute, jsonResponse } from "@/lib/errors";
 import { enforceRateLimit } from "@/lib/ratelimit";
+import { MAX_SEARCH_QUERY_LENGTH, SEARCH_PREVIEW_LIMIT } from "@/lib/search";
+import { adminClient } from "@/lib/supabase/admin";
 import type {
   CaseRecord,
   DocumentRecord,
@@ -54,14 +57,19 @@ async function acceptedDocumentIdsForCases(
 
 export async function GET(request: Request) {
   return apiRoute(request, async () => {
-    const auth = await authenticate(request);
-    const profile = requireActiveProfile(auth);
-    enforceRateLimit(`user:${profile.id}`, "standard");
-
     const params = new URL(request.url).searchParams;
+    const preview = params.get("preview") === "1";
+    const profile = preview && !request.headers.has("authorization")
+      ? (await getServerAuth()).profile
+      : requireActiveProfile(await authenticate(request));
+    if (!profile?.is_active) throw ApiError.unauthenticated();
+    enforceRateLimit(`user:${profile.id}`, "standard");
+    const supabase = adminClient();
+
+    const browse = preview || params.get("browse") === "1";
     const rawQuery = (params.get("q") ?? "").trim();
-    if (rawQuery.length === 0 || rawQuery.length > 200) {
-      throw ApiError.validation("q must be between 1 and 200 characters.");
+    if ((!browse && rawQuery.length === 0) || rawQuery.length > MAX_SEARCH_QUERY_LENGTH) {
+      throw ApiError.validation(`q must be between 1 and ${MAX_SEARCH_QUERY_LENGTH} characters.`);
     }
     const query = rawQuery.toLowerCase();
     const level = params.get("level");
@@ -73,7 +81,7 @@ export async function GET(request: Request) {
     const from = params.get("from");
     const to = params.get("to");
 
-    const { data: memberships, error: membershipsError } = await auth.supabase
+    const { data: memberships, error: membershipsError } = await supabase
       .from("case_members")
       .select("case_id")
       .eq("user_id", profile.id);
@@ -84,7 +92,7 @@ export async function GET(request: Request) {
     );
 
     if (profile.role === "firm_admin") {
-      const { data: ownFirmCases, error: firmCasesError } = await auth.supabase
+      const { data: ownFirmCases, error: firmCasesError } = await supabase
         .from("cases")
         .select("id")
         .eq("firm_id", profile.firm_id);
@@ -107,23 +115,30 @@ export async function GET(request: Request) {
       );
     }
 
-    const { data: caseRows, error: casesError } = await auth.supabase
+    const { data: caseRows, error: casesError } = await supabase
       .from("cases")
       .select(
         "id, title, case_reference, default_security_level, status, firm_id",
       )
       .in("id", accessibleCaseIds)
+      .order("title")
+      .order("id")
       .returns<CaseSearchRow[]>();
 
     if (casesError) throw new Error("Unable to search cases.");
 
-    const matchingCases = (caseRows ?? []).filter(
-      (caseRecord) =>
-        caseRecord.title.toLowerCase().includes(query) ||
-        caseRecord.case_reference.toLowerCase().includes(query),
+    const cases = caseRows ?? [];
+    const matchingCaseIds = new Set(
+      cases
+        .filter(
+          (caseRecord) =>
+            caseRecord.title.toLowerCase().includes(query) ||
+            caseRecord.case_reference.toLowerCase().includes(query),
+        )
+        .map((caseRecord) => caseRecord.id),
     );
 
-    const caseIds = (caseRows ?? []).map((item) => item.id);
+    const caseIds = cases.map((item) => item.id);
     if (caseIds.length === 0) {
       return jsonResponse(
         { documents: [], cases: [], page: { next_cursor: null } },
@@ -131,13 +146,15 @@ export async function GET(request: Request) {
       );
     }
 
-    let documentsQuery = auth.supabase
+    let documentsQuery = supabase
       .from("documents")
       .select(
         "id, case_id, firm_id, filename, security_level, description, uploaded_at, uploaded_by, size_bytes, scan_status",
       )
       .in("case_id", caseIds)
-      .eq("superseded", false);
+      .eq("superseded", false)
+      .order("filename")
+      .order("id");
 
     if (level) documentsQuery = documentsQuery.eq("security_level", Number(level));
     if (from) documentsQuery = documentsQuery.gte("uploaded_at", from);
@@ -147,45 +164,64 @@ export async function GET(request: Request) {
       await documentsQuery.returns<DocumentSearchRow[]>();
     if (documentsError) throw new Error("Unable to search documents.");
 
-    const externalCaseIds = (caseRows ?? [])
-      .filter((caseRecord) => caseRecord.firm_id !== profile.firm_id)
-      .map((caseRecord) => caseRecord.id);
-    const acceptedMap =
-      externalCaseIds.length > 0
-        ? await acceptedDocumentIdsForCases(
-            auth.supabase,
-            profile,
-            externalCaseIds,
-          )
-        : new Map<string, Set<string>>();
-
-    const casesById = new Map(
-      (caseRows ?? []).map((caseRecord) => [caseRecord.id, caseRecord]),
-    );
-
-    const documents = (documentRows ?? []).filter((document) => {
-      const external = document.firm_id !== profile.firm_id;
-      if (external) {
-        if (!acceptedMap.get(document.case_id)?.has(document.id)) return false;
-        if (document.security_level !== profile.clearance_level) return false;
-      } else if (
-        profile.role !== "firm_admin" &&
-        document.security_level !== profile.clearance_level
-      ) {
-        return false;
-      }
-
-      return (
+    const matchingDocuments = (documentRows ?? []).filter((document) => {
+      const canSeeMetadata =
+        document.security_level === profile.clearance_level ||
+        (document.firm_id === profile.firm_id && profile.role === "firm_admin");
+      return canSeeMetadata && (
+        matchingCaseIds.has(document.case_id) ||
         document.filename.toLowerCase().includes(query) ||
         (document.description ?? "").toLowerCase().includes(query)
       );
     });
 
+    const externalCaseIds = [...new Set(
+      matchingDocuments
+        .filter((document) => document.firm_id !== profile.firm_id)
+        .map((document) => document.case_id),
+    )];
+    const acceptedMap = await acceptedDocumentIdsForCases(supabase, profile, externalCaseIds);
+
+    const casesById = new Map(
+      cases.map((caseRecord) => [caseRecord.id, caseRecord]),
+    );
+
+    const documents = matchingDocuments.filter((document) =>
+      document.firm_id === profile.firm_id ||
+      acceptedMap.get(document.case_id)?.has(document.id),
+    );
+    const resultCaseIds = new Set([
+      ...matchingCaseIds,
+      ...documents.map((document) => document.case_id),
+    ]);
+    const matchingCases = cases.filter((caseRecord) => resultCaseIds.has(caseRecord.id));
+    const documentCase = (document: DocumentSearchRow) => ({
+      case_title: casesById.get(document.case_id)?.title ?? "",
+      case_reference: casesById.get(document.case_id)?.case_reference ?? "",
+    });
+
+    if (preview) {
+      return jsonResponse({
+        cases: matchingCases.slice(0, SEARCH_PREVIEW_LIMIT).map(({
+          id, title, case_reference, default_security_level, status,
+        }) => ({ id, title, case_reference, default_security_level, status })),
+        documents: documents.slice(0, SEARCH_PREVIEW_LIMIT).map((document) => ({
+          id: document.id,
+          case_id: document.case_id,
+          filename: document.filename,
+          security_level: document.security_level,
+          scan_status: document.scan_status,
+          ...documentCase(document),
+        })),
+        page: { next_cursor: null },
+      }, request);
+    }
+
     const uploaderIds = [...new Set(documents.map((item) => item.uploaded_by))];
     const { data: uploaders, error: uploadersError } =
       uploaderIds.length === 0
         ? { data: [], error: null }
-        : await auth.supabase
+        : await supabase
             .from("profiles")
             .select("id, full_name")
             .in("id", uploaderIds);
@@ -201,9 +237,7 @@ export async function GET(request: Request) {
       {
         documents: documents.map((document) => ({
           ...document,
-          case_title: casesById.get(document.case_id)?.title ?? "",
-          case_reference:
-            casesById.get(document.case_id)?.case_reference ?? "",
+          ...documentCase(document),
           uploader_name:
             uploaderNames.get(document.uploaded_by) ?? "Unknown member",
         })),

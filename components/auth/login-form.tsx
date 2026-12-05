@@ -19,28 +19,33 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 const initialState: AuthState = {};
-type SignInMode = "password" | "magic" | "confirm";
+type SignInMode = "password" | "magic" | "confirm" | "recovery";
 
 const modeLabels = {
   password: { description: "Open your firm’s legal workspace.", submit: "Sign in securely", pending: "Signing in…" },
   magic: { description: "Request a single-use sign-in link.", submit: "Email me a sign-in link", pending: "Requesting link…" },
   confirm: { description: "Request a new account confirmation link.", submit: "Resend confirmation email", pending: "Requesting confirmation…" },
+  recovery: { description: "Enter the email address associated with your account.", submit: "Send password reset link", pending: "Requesting reset link…" },
 };
 
 export function LoginForm({
   nextPath,
   linkError,
   usernameSignup,
+  startRecovery,
+  passwordUpdated,
 }: {
   nextPath?: string;
   linkError?: "browser" | "invalid";
   usernameSignup: boolean;
+  startRecovery: boolean;
+  passwordUpdated: boolean;
 }) {
   const demoMode =
     process.env.NODE_ENV !== "production" ||
     process.env.NEXT_PUBLIC_DEMO_MODE === "true";
-  const [mode, setMode] = React.useState<SignInMode>("password");
-  const [email, setEmail] = React.useState(demoMode ? "marcus@hartwellroe.test" : "");
+  const [mode, setMode] = React.useState<SignInMode>(startRecovery ? "recovery" : "password");
+  const [email, setEmail] = React.useState(demoMode && !startRecovery ? "marcus@hartwellroe.test" : "");
   const [showPassword, setShowPassword] = React.useState(false);
   const [state, formAction, pending] = useActionState(
     signInAction,
@@ -53,6 +58,7 @@ export function LoginForm({
   const showEmailOptions = !acceptsUsername || email.includes("@");
 
   function changeMode(nextMode: SignInMode) {
+    if (nextMode === "recovery" && !email.includes("@")) setEmail("");
     setDismissed(state);
     setMode(nextMode);
   }
@@ -65,12 +71,22 @@ export function LoginForm({
             <Lock className="h-4.5 w-4.5" aria-hidden />
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-content">
-            Sign in to BriefLock
+            {mode === "recovery" ? "Reset your password" : "Sign in to BriefLock"}
           </h1>
           <p className="mt-1.5 text-[13px] leading-5 text-slate-500">
             {labels.description}
           </p>
+          {mode === "recovery" && usernameSignup && (
+            <p className="mt-2 text-xs leading-5 text-slate-500">
+              Username-only demo accounts have no recovery email. Use the email associated with your account, if you registered with one.
+            </p>
+          )}
         </div>
+        {passwordUpdated && mode === "password" && !feedback.error && (
+          <p role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+            Your password was updated. Sign in with your new password.
+          </p>
+        )}
         {linkError && mode === "password" && !feedback.message && !feedback.error && (
           <p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
             {linkError === "browser"
@@ -81,7 +97,7 @@ export function LoginForm({
 
         {feedback.message ? (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-            <div className="flex gap-2.5">
+            <div role="status" className="flex gap-2.5">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
               <div>
                 <p className="text-[13px] font-medium text-emerald-900">
@@ -131,14 +147,14 @@ export function LoginForm({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <Label htmlFor="password">Password</Label>
-                  {showEmailOptions && <button
+                  <button
                     type="button"
                     className="text-[11px] font-medium text-indigo-600 hover:underline"
-                    onClick={() => changeMode("magic")}
+                    onClick={() => changeMode("recovery")}
                     disabled={pending}
                   >
                     Forgot password?
-                  </button>}
+                  </button>
                 </div>
                 <div className="relative">
                   <Lock
@@ -217,7 +233,7 @@ export function LoginForm({
           </form>
         )}
 
-        {demoMode && (
+        {demoMode && mode === "password" && (
           <div className="mt-6 rounded-lg border border-dashed border-slate-200 bg-slate-50/80 px-3 py-2.5">
             <p className="text-[11px] leading-4 text-slate-500">
               <span className="font-semibold text-slate-600">

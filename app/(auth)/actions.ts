@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { writeAudit } from "@/lib/audit";
 import { hashIp, requestIp } from "@/lib/geo";
 import { rateLimiter } from "@/lib/ratelimit";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { clearPasswordRecoverySession, createServerSupabaseClient } from "@/lib/supabase/server";
 import { adminClient } from "@/lib/supabase/admin";
 import { serverApi } from "@/lib/api/server";
 import { signInDestination } from "@/lib/auth/redirect";
@@ -108,6 +108,19 @@ export async function signInAction(
     return { error: "Use your demo username and password to sign in." };
   }
 
+  if (mode === "recovery") {
+    const supabase = await createServerSupabaseClient("password-recovery");
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: new URL("/reset-password/callback", appOrigin()).toString(),
+    });
+    if (error && !hideUnknownAuthEmail(error)) {
+      console.warn("Password reset email request failed", { code: error.code, status: error.status });
+    }
+    return {
+      message: "If an account matches that email, you’ll receive a password reset link. Open it in this browser. If it doesn’t arrive, check your spam folder or try again later.",
+    };
+  }
+
   const supabase = await createServerSupabaseClient();
 
   if (mode === "magic") {
@@ -148,6 +161,10 @@ export async function signInAction(
     if (error?.code === "email_not_confirmed") {
       return { error: "Confirm your email address before signing in. You can resend the confirmation below." };
     }
+    if (error?.code !== "invalid_credentials") {
+      console.warn("Password sign-in request failed", { code: error?.code, status: error?.status });
+      return { error: "Sign-in is temporarily unavailable. Try again in a few minutes." };
+    }
     return { error: "Email or password is incorrect." };
   }
 
@@ -160,6 +177,39 @@ export async function signInAction(
   }
 
   redirect(next);
+}
+
+export async function resetPasswordAction(
+  userId: string,
+  _previous: AuthState,
+  formData: FormData,
+): Promise<AuthState> {
+  const password = formData.get("password");
+  if (typeof password !== "string" || password.length < 8) {
+    return { error: "Choose a password of at least 8 characters." };
+  }
+  if (Buffer.byteLength(password, "utf8") > 72) {
+    return { error: "Choose a password of up to 72 bytes." };
+  }
+  if (password !== formData.get("confirmPassword")) {
+    return { error: "The passwords don’t match." };
+  }
+
+  const supabase = await createServerSupabaseClient("password-recovery");
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || user.id !== userId) redirect("/reset-password?error=invalid");
+
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error?.code === "same_password") return { error: "Choose a password different from your current one." };
+  if (error?.code === "weak_password") return { error: "Choose a stronger password." };
+  if (error?.status === 401 || error?.code === "session_not_found") {
+    redirect("/reset-password?error=invalid");
+  }
+  if (error) return { error: "We couldn’t update your password. Try again or request a new reset link." };
+
+  await supabase.auth.signOut({ scope: "global" });
+  await clearPasswordRecoverySession();
+  redirect("/login?password=updated");
 }
 
 export async function signUpAction(
@@ -228,12 +278,14 @@ export async function acceptInviteAction(
   _previous: AuthState,
   formData: FormData,
 ): Promise<AuthState> {
+  const limited = await authRateLimit();
+  if (limited) return { error: limited };
   const token = String(formData.get("token") ?? "").trim();
   const fullName = String(formData.get("full_name") ?? "").trim();
   const password = String(formData.get("password") ?? "");
 
   if (!token) return { error: "This invitation is no longer valid." };
-  if (fullName.length < 2) return { error: "Enter your full name." };
+  if (fullName.length < 2 || fullName.length > 200) return { error: "Enter your full name (2–200 characters)." };
   const preview = await getInvitePreview(token);
   if (!preview) return { error: "This invitation is no longer valid." };
 
@@ -242,6 +294,9 @@ export async function acceptInviteAction(
   let session = sessionData.session;
   if (!session) {
     if (password.length < 8) return { error: "Choose a password of at least 8 characters." };
+    if (Buffer.byteLength(password, "utf8") > 72) {
+      return { error: "Choose a password of up to 72 bytes." };
+    }
     const { data, error } = await supabase.auth.signUp({
       email: preview.email,
       password,
@@ -250,12 +305,13 @@ export async function acceptInviteAction(
         emailRedirectTo: authCallback(`/invite/accept?token=${encodeURIComponent(token)}`),
       },
     });
-    if (error) return { error: authEmailErrorMessage(error) };
-    if (data.user?.identities?.length === 0) {
+    if (error?.code === "user_already_exists" || error?.code === "email_exists" ||
+        data.user?.identities?.length === 0) {
       return { error: "An account already exists for this email. Sign in to accept the invitation." };
     }
+    if (error) return { error: authEmailErrorMessage(error) };
     if (!data.session) {
-      return { message: `Check ${preview.email} to confirm your account and continue accepting the invitation.` };
+      return { message: `Check ${preview.email} and open the confirmation link in this browser. After confirming, you can also reopen your original invitation and sign in with your new password.` };
     }
     session = data.session;
   }
@@ -281,6 +337,14 @@ export async function acceptInviteAction(
   redirect("/cases");
 }
 
+export async function switchInviteAccountAction(token: string) {
+  if (!/^[a-f0-9]{64}$/.test(token)) redirect("/login");
+  const supabase = await createServerSupabaseClient();
+  await supabase.auth.signOut({ scope: "local" });
+  const query = new URLSearchParams({ next: `/invite/accept?token=${token}` });
+  redirect(`/login?${query}`);
+}
+
 export async function signOutAction() {
   const supabase = await createServerSupabaseClient();
   await supabase.auth.signOut();
@@ -288,7 +352,7 @@ export async function signOutAction() {
 }
 
 export async function getInvitePreview(token: string | undefined) {
-  if (!token) return null;
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) return null;
   const tokenHash = createHash("sha256").update(token).digest("hex");
 
   const { data, error } = await adminClient()
@@ -299,7 +363,8 @@ export async function getInvitePreview(token: string | undefined) {
     .gt("expires_at", new Date().toISOString())
     .maybeSingle<InvitePreviewRow>();
 
-  if (error || !data || !data.firm) return null;
+  if (error) throw new Error("Unable to look up the invitation.");
+  if (!data || !data.firm) return null;
 
   return {
     firm_name: data.firm.name,

@@ -10,6 +10,7 @@ import type {
   CaseRecord,
   CaseWithMeta,
   ComposerDocument,
+  FirmSettings,
   SecurityLevel,
 } from "@/lib/types";
 
@@ -127,6 +128,8 @@ export async function GET(request: Request) {
         .eq("firm_id", profile.firm_id)
         .eq("security_level", profile.clearance_level)
         .eq("scan_status", "clean")
+        .is("retention_marked_at", null)
+        .is("purge_claimed_at", null)
         .eq("superseded", false);
 
       if (error) throw new Error("Unable to load composer documents.");
@@ -149,11 +152,13 @@ export async function GET(request: Request) {
         }),
     );
 
+    const membersByCase = Map.groupBy(members, (member) => member.case_id);
+    const documentRowsByCase = Map.groupBy(documentRows ?? [], (document) => document.case_id);
     const data = filteredCases.map((caseRecord) =>
       serializeCase(
         caseRecord,
-        members,
-        documentRows ?? [],
+        membersByCase.get(caseRecord.id) ?? [],
+        documentRowsByCase.get(caseRecord.id) ?? [],
         profile,
         profile.role === "firm_admin" &&
           caseRecord.firm_id === profile.firm_id,
@@ -202,6 +207,13 @@ export async function POST(request: Request) {
     enforceRateLimit(`user:${profile.id}`, "standard");
 
     const body = createSchema.parse(await request.json());
+    const { data: firm, error: firmError } = await auth.supabase
+      .from("firms")
+      .select("settings")
+      .eq("id", profile.firm_id)
+      .single<{ settings: FirmSettings }>();
+    if (firmError || !firm) throw new Error("Unable to load case defaults.");
+
     const { data: caseRecord, error } = await auth.supabase
       .from("cases")
       .insert({
@@ -209,6 +221,7 @@ export async function POST(request: Request) {
         title: body.title,
         case_reference: body.case_reference,
         default_security_level: body.default_security_level as SecurityLevel,
+        allow_l3_download: firm.settings.l3_view_only_default !== true,
         retention_days: body.retention_days ?? null,
         created_by: profile.id,
       })

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { authenticate, requireActiveProfile } from "@/lib/auth";
+import { loadTransferDetail } from "@/lib/access/transfers";
 import { ApiError, apiRoute, jsonResponse } from "@/lib/errors";
 import { enforceRateLimit } from "@/lib/ratelimit";
 import { serializeTransfers } from "@/lib/serializers/transfers";
@@ -40,41 +41,10 @@ export async function GET(
     const profile = requireActiveProfile(auth);
     enforceRateLimit(`user:${profile.id}`, "standard");
 
-    const { data: transfer, error } = await auth.supabase
-      .from("transfers")
-      .select("*")
-      .eq("id", transferId)
-      .maybeSingle<Transfer>();
-
-    if (error) throw new Error("Unable to load the transfer.");
+    const transfer = await loadTransferDetail(auth.supabase, profile, transferId);
     if (!transfer) throw ApiError.notFound();
 
-    const isRecipient =
-      transfer.to_firm_id === profile.firm_id &&
-      transfer.status !== "draft" &&
-      transfer.recipient_user_ids.includes(profile.id);
-    const isOwningAdmin =
-      transfer.from_firm_id === profile.firm_id &&
-      profile.role === "firm_admin";
-
-    let isCaseMember = false;
-    if (transfer.from_firm_id === profile.firm_id) {
-      const { data: membership, error: membershipError } = await auth.supabase
-        .from("case_members")
-        .select("*")
-        .eq("case_id", transfer.case_id)
-        .eq("user_id", profile.id)
-        .maybeSingle<CaseMember>();
-      if (membershipError) throw new Error("Unable to resolve membership.");
-      isCaseMember = Boolean(membership);
-    }
-
-    if (!isRecipient && !isOwningAdmin && !isCaseMember) {
-      throw ApiError.notFound();
-    }
-
-    const [serialized] = await serializeTransfers(auth.supabase, [transfer]);
-    return jsonResponse(serialized, request);
+    return jsonResponse(transfer, request);
   });
 }
 

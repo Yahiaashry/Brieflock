@@ -15,7 +15,7 @@ export async function createFirmAction(
   if (!/^[a-z0-9-]{3,63}$/.test(slug)) {
     return {
       error:
-        "Choose a workspace address with 3-63 lowercase letters, numbers or hyphens.",
+        "Choose a workspace identifier with 3–63 lowercase letters, numbers or hyphens.",
     };
   }
 

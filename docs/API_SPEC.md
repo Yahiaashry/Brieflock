@@ -83,7 +83,7 @@ Every state-changing endpoint writes `audit_events` (enum of 23 actions, DOMAIN_
 | 4.3 | `PATCH /firms/current` | Update firm settings | `firm_admin` | std | `firm.updated` |
 | 4.4 | `GET /firms/members` · `GET /firms/members/{userId}` | List/show members | JWT | std | — |
 | 4.5 | `PATCH /firms/members/{userId}` | Role / clearance / active | `firm_admin` | std | `member.role_changed` · `clearance.changed` · `member.removed` |
-| 4.6 | `POST /firms/invites` · `DELETE /firms/invites/{inviteId}` | Create / revoke invite | `firm_admin` | std | `firm.updated` |
+| 4.6 | `POST /firms/invites` · `POST /firms/invites/{inviteId}` · `DELETE /firms/invites/{inviteId}` | Create, resend, or revoke invite | `firm_admin` | auth / std | `firm.updated` |
 | 4.7 | `POST /invites/accept` | Accept invite (token page) | invite token | auth | `member.added` |
 | 5.1 | `POST /cases` · `GET /cases` | Create / list cases | JWT | std | `case.created` |
 | 5.2 | `GET /cases/{caseId}` | Case detail | JWT | std | — |
@@ -175,7 +175,7 @@ List/show profiles of the caller's firm. `firm_admin` sees all fields; others se
 
 ### 4.5 `POST /invites/accept`
 
-**Anonymous surface** (one of the three P4 pages) — authorized by a single-use `invite_token` emailed to the new user, class `auth` (10/min per IP). The browser completes the Supabase Auth signup **first**; this endpoint then provisions the profile (it issues no credentials itself, so it is not an auth endpoint).
+The public invitation page guides the recipient through Supabase signup or sign-in. The endpoint requires a Supabase bearer token for a confirmed email that matches the invitation. It accepts a single-use `invite_token` and creates the firm profile with the assigned role and clearance.
 
 **Request**
 
@@ -186,11 +186,13 @@ List/show profiles of the caller's firm. `firm_admin` sees all fields; others se
 
 `201 Created` → profile object (role + `clearance_level` copied from the invite). Errors: `404` (unknown/used token), `409` (profile already exists), `429`.
 
-### 4.6 `POST /firms/invites` · `DELETE /firms/invites/{inviteId}` — `firm_admin` only
+### 4.6 Firm invitations — `firm_admin` only
 
-**Create invite** — request: `email` (citext), `role` ∈ `firm_admin|lawyer|paralegal`, `clearance_level` ∈ 1|2|3. → `201 {invite}`; invitation email sent (transactional only, DOMAIN_MODEL §9). Audit: `firm.updated` (`details.type='invite_sent'`, recipient never in logs beyond email hash).
+**Create invite** with `POST /firms/invites`. Send `email`, `role` (`firm_admin|security|lawyer|paralegal`), and `clearance_level` (1, 2, or 3). The `201` response includes `invite` and `delivery`. If email delivery fails or is unconfigured, the response includes an `invite_url` the administrator can share privately. Audit action `firm.updated` records `details.type='invite_created'`.
 
-**Revoke invite** — `204`; token becomes unusable. Audit: `firm.updated` (`details.type='invite_revoked'`).
+**Resend invite** with `POST /firms/invites/{inviteId}`. The pending invitation keeps its role and clearance and receives a new link with a seven-day expiry. The previous link becomes invalid. The `200` response includes the same delivery fields as creation. Audit action `firm.updated` records `details.type='invite_renewed'`.
+
+**Revoke invite** with `DELETE /firms/invites/{inviteId}`. The `204` response confirms that the link is unusable. Audit action `firm.updated` records `details.type='invite_revoked'`.
 
 ### 4.7 `PATCH /firms/members/{userId}` — `firm_admin` only
 
@@ -252,14 +254,14 @@ Lazy read-time checks are the real enforcer (D6) — the flag is consulted on ev
 
 ### 6.1 `POST /cases/{caseId}/documents/upload-intent` — class `upload`
 
-**Step 1 of 2.** Files up to 100 MB never traverse the API (serverless body cap ≈ 4.5 MB): the client uploads bytes **directly to the private bucket** through a one-time signed URL; nothing is public (DOMAIN_MODEL §7).
+**Step 1 of 2.** The client encrypts the PDF using AES-256-GCM with the returned document-scoped hex key and a fresh random 12-byte nonce. It uploads the nonce, ciphertext, and 16-byte tag in that order **directly to the private bucket** through the signed URL.
 
 **Request**
 
 | Field | Type | Rules |
 |---|---|---|
 | `filename` | string | 1–255 chars, must end `.pdf` |
-| `size_bytes` | int | ≤ 104857600 (100 MB) |
+| `size_bytes` | int | Plaintext size up to the configured limit (maximum 104857572 bytes) |
 | `security_level` | 1\|2\|3 | optional; default = case `default_security_level`; may be **raised** at upload (P2), never lowered |
 | `description` | string | optional, ≤ 2000 chars |
 
@@ -268,10 +270,11 @@ Lazy read-time checks are the real enforcer (D6) — the flag is consulted on ev
 ```json
 {
   "document": { "id": "uuid", "case_id": "uuid", "firm_id": "uuid",
-    "filename": "intake-report.pdf", "storage_path": "{firm_id}/{case_id}/{document_id}/intake-report.pdf",
+    "filename": "intake-report.pdf", "storage_path": "{firm_id}/{case_id}/{document_id}/document.enc",
     "security_level": 2, "scan_status": "pending", "uploaded_by": "uuid", "uploaded_at": "…" },
   "upload": { "method": "PUT", "url": "https://<private-bucket-signed>/…",
-    "headers": { "content-type": "application/pdf" }, "expires_in": 300 }
+    "headers": { "content-type": "application/octet-stream" }, "expires_in": 300,
+    "encryption_key": "<64 hex characters>" }
 }
 ```
 
@@ -279,7 +282,7 @@ Errors: `400` validation · `404` (not a case member / wrong firm) · `403 CASE_
 
 ### 6.2 `POST /documents/{documentId}/complete` — class `upload`
 
-**Step 2 of 2** — uploader only. The server streams the object from storage (service role), verifies `size_bytes` and **PDF magic bytes** (`%PDF-`), computes `sha256`, and runs the in-function structure scan (D11: magic bytes + embedded-JS heuristics, `scan_method='magic-bytes-mvp'`). No third-party scanner is ever contacted.
+**Step 2 of 2** — uploader only. The server fetches the object, authenticates and decrypts the AES-GCM packet, verifies the plaintext size, and scans the PDF. It records the plaintext SHA-256 and scan result (D11, `scan_method='magic-bytes-mvp'`).
 
 `200 OK` → document object with final `scan_status ∈ 'clean'|'infected'|'error'`.
 
@@ -311,7 +314,8 @@ Single metadata object (same shape as §6.3 items + `storage_path` omitted; `cas
 2. Load the access context (document, profile, case, membership, accepted-transfer grant) in **one** query.
 3. Evaluate **A1–A6**; on failure → audit `document.access_denied` (`result='deny'`, canonical `deny_reason`) committed **synchronously**, then respond `403 ACCESS_DENIED` (generic — §1.3). Unknown ID → `404` (no audit row; rate limiting is the probe control).
 4. If `disposition=download` and `security_level=3` and `case.allow_l3_download=false` → audit `document.access_denied` (`deny_reason='DOWNLOAD_BLOCKED_L3'`), respond `403 DOWNLOAD_BLOCKED_L3` (the one distinct denial; view remains allowed).
-5. Otherwise commit `document.viewed` (view) or `document.downloaded` (download) — **synchronously, before any URL exists** (A1) — then issue a Storage signed URL, **TTL ≤ 60 s**.
+5. If access requires a protected transfer, return `encrypted_transfer_id` and `sender_key_required`. The authorized recipient fetches the encrypted packet from `/documents/{documentId}/encrypted?transfer_id={transferId}&disposition=view|download`.
+6. Otherwise commit `document.viewed` (view) or `document.downloaded` (download) before issuing a signed content URL with a TTL of at most 60 seconds. For encrypted uploads, the content URL verifies AES-GCM and SHA-256 before returning the PDF.
 
 `200 OK`
 
@@ -377,13 +381,21 @@ Illegal transition → `409 CONFLICT`. Right transition, wrong actor → `403 FO
 
 | Action | Actor | From → To | Effects |
 |---|---|---|---|
-| `/send` | Owning-firm case member | `draft → sent` | Transactional email to each recipient (DOMAIN_MODEL §9); `sent_at` set; audit `transfer.sent` |
-| `/accept` | **Designated recipient only** | `sent → accepted` | Each designated recipient inserted into `case_members` with role `external` (**idempotent** insert); `responded_at` set; email to sender; audit `transfer.accepted` |
+| `/send` | Owning-firm case member | `draft → sent` | Accepts a 16–128 character `encryption_key`. On Cloudflare, also send `key_material` with the 32-byte PBKDF2-SHA-256 `key` and its random 16-byte `salt` as lowercase hex. Use 600,000 iterations and the trimmed UTF-8 passphrase. Sets `sent_at`, records `transfer.sent`, and queues email describing the encryption. |
+| `/accept` | **Designated recipient only** | `sent → accepted` | Adds external case memberships, records `transfer.accepted`, and queues a separate key email to each designated recipient for transfers that deliver a key. |
 | `/reject` | **Designated recipient only** | `sent → rejected` | Email to sender; audit `transfer.rejected` |
 | `/cancel` | Owning-firm case member | `sent → cancelled` | Audit `transfer.cancelled` |
 | `/revoke` | **Owning-firm admin** | `accepted → revoked` | External memberships created by this transfer are **removed**; future access severed (A2 honors only `status='accepted'`); past access remains fully audited; email to recipients (optional); audit `transfer.revoked` |
 
 Scope note: acceptance grants **case membership**, but document access still requires the full access rule — an external member reaches **only the transferred documents** (A2 transfer branch); anything else in the case remains `FIRM_MISMATCH`.
+
+### 7.4 `GET /transfers/{transferId}/key`
+
+Returns `{ "encryption_key": "…" }` with `Cache-Control: private, no-store`. An active designated recipient can retrieve the sender's exact key after accepting an eligible transfer. The endpoint returns `404` when the key is unavailable, including before acceptance and after revocation.
+
+### 7.5 `POST /transfers/preview`
+
+Takes the same case, recipients, documents, and instructions as creating a draft. An authorized sender receives the sending mailbox and a plain-text email preview per selected recipient. Previewing has no delivery side effects.
 
 ---
 

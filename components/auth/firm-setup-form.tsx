@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { ArrowRight, Building2, Link2, Loader2 } from "lucide-react";
+import { ArrowRight, Building2, Loader2 } from "lucide-react";
 import { createFirmAction } from "@/app/firm-setup/actions";
 import type { AuthState } from "@/app/(auth)/actions";
 import { Button } from "@/components/ui/button";
@@ -70,30 +70,22 @@ export function FirmSetupForm() {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="slug">Workspace address</Label>
-            <div className="flex items-center rounded-lg border border-slate-200 bg-white shadow-xs focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/20">
-              <span className="flex items-center gap-1 border-r border-slate-100 px-3 text-[12px] text-slate-400">
-                <Link2 className="h-3.5 w-3.5" aria-hidden />
-                app.brieflock.com/
-              </span>
-              <input
-                id="slug"
-                name="slug"
-                value={effectiveSlug}
-                onChange={(event) => {
-                  setSlugTouched(true);
-                  setSlug(slugify(event.target.value));
-                }}
-                placeholder="hartwell-roe"
-                className="h-9 min-w-0 flex-1 rounded-r-lg bg-transparent px-3 text-sm text-slate-900 outline-none placeholder:text-slate-400"
-                required
-              />
-            </div>
-            {effectiveSlug && (
-              <p className="text-[11px] text-emerald-600">
-                Available — a unique workspace address.
-              </p>
-            )}
+            <Label htmlFor="slug">Workspace identifier</Label>
+            <Input
+              id="slug"
+              name="slug"
+              value={effectiveSlug}
+              onChange={(event) => {
+                setSlugTouched(true);
+                setSlug(slugify(event.target.value));
+              }}
+              placeholder="hartwell-roe"
+              aria-describedby="slug-hint"
+              required
+            />
+            <p id="slug-hint" className="text-[11px] text-slate-500">
+              Use 3–63 lowercase letters, numbers or hyphens.
+            </p>
           </div>
 
           {state.error && (

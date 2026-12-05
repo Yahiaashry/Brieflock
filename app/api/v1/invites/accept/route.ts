@@ -17,7 +17,9 @@ export async function POST(request: Request) {
   return apiRoute(request, async () => {
     const auth = await authenticate(request, { requireProfile: false });
     if (!auth.profile) enforceRateLimit(`ip:${auth.geography.ipHash}`, "auth");
-    if (!auth.user.email) throw ApiError.forbidden();
+    if (!auth.user.email || !auth.user.email_confirmed_at) {
+      throw new ApiError(403, "FORBIDDEN", "Confirm the invited email address before joining.");
+    }
 
     const body = acceptSchema.parse(await request.json());
     const tokenHash = createHash("sha256").update(body.invite_token).digest("hex");
@@ -32,7 +34,9 @@ export async function POST(request: Request) {
       .single<Profile>();
 
     if (error?.code === "PT404") throw ApiError.notFound();
-    if (error?.code === "PT403") throw ApiError.forbidden();
+    if (error?.code === "PT403") {
+      throw new ApiError(403, "FORBIDDEN", "Sign in with the email address on this invitation.");
+    }
     if (error?.code === "PT409" || error?.code === "23505") {
       throw ApiError.conflict("A profile already exists for this account.");
     }

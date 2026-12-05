@@ -19,6 +19,7 @@ export interface ActionResult {
     url: string;
     headers: Record<string, string>;
     expires_in: number;
+    encryption_key: string;
   };
 }
 
@@ -85,12 +86,7 @@ export async function createDocumentAction(input: {
   try {
     const created = await serverApi<{
       document: DocumentRecord;
-      upload: {
-        method: "PUT";
-        url: string;
-        headers: Record<string, string>;
-        expires_in: number;
-      };
+      upload: NonNullable<ActionResult["upload"]>;
     }>(`/cases/${input.case_id}/documents/upload-intent`, {
       method: "POST",
       body: JSON.stringify({

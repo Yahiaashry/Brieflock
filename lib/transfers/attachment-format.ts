@@ -1,0 +1,2 @@
+export const MAX_TRANSFER_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+export const ENCRYPTED_ATTACHMENT_EXTENSION = ".brieflock";

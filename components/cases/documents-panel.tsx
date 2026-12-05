@@ -95,6 +95,10 @@ export function DocumentsPanel({
     if (document.scan_status !== "clean") return;
     const result = await requestDownloadAction(document.id);
     if (!result.ok) {
+      if (result.code === "UNLOCK_REQUIRED") {
+        router.push(`/cases/${caseItem.id}/documents/${document.id}`);
+        return;
+      }
       toast({
         title:
           result.code === "DOWNLOAD_BLOCKED_L3"
@@ -102,16 +106,14 @@ export function DocumentsPanel({
             : "Download denied",
         description:
           result.code === "DOWNLOAD_BLOCKED_L3"
-            ? "L3 documents in this case are view-only. The attempt was audited."
-            : "Your access could not be confirmed. The attempt was audited.",
+            ? "L3 files in this case are view-only."
+            : "You don’t have permission to download this file.",
         variant: "error",
       });
       return;
     }
     toast({
       title: "Download started",
-      description:
-        "document.downloaded was written to the audit log before the URL was issued.",
       variant: "success",
     });
     const anchor = window.document.createElement("a");

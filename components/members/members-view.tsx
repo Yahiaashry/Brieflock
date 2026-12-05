@@ -23,6 +23,7 @@ import {
   changeClearanceAction,
   changeMemberRoleAction,
   inviteMemberAction,
+  resendInviteAction,
   revokeInviteAction,
   setMemberActiveAction,
 } from "@/app/(app)/members/actions";
@@ -93,6 +94,7 @@ export function MembersView({
 }) {
   const [inviteOpen, setInviteOpen] = React.useState(false);
   const [inviteUrl, setInviteUrl] = React.useState<string | null>(null);
+  const [resendingId, setResendingId] = React.useState<string | null>(null);
   const [manageTarget, setManageTarget] = React.useState<Profile | null>(null);
   const [activeTarget, setActiveTarget] = React.useState<{
     profile: Profile;
@@ -159,6 +161,23 @@ export function MembersView({
       description: `${email} can join with the assigned role and clearance. Invites expire in 7 days.`,
       variant: "success",
     });
+    router.refresh();
+  }
+
+  async function resend(invite: Invite) {
+    setResendingId(invite.id);
+    const result = await resendInviteAction(invite.id);
+    setResendingId(null);
+    if (!result.ok) {
+      toast({ title: "Invitation could not be resent", description: result.error, variant: "error" });
+      return;
+    }
+    if (result.inviteUrl) {
+      setInviteUrl(result.inviteUrl);
+      setInviteOpen(true);
+    } else {
+      toast({ title: "Invitation resent", description: `A new link was sent to ${invite.email}.`, variant: "success" });
+    }
     router.refresh();
   }
 
@@ -450,14 +469,25 @@ export function MembersView({
                       </span>
                     </p>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 self-start text-[11px] text-rose-600 hover:bg-rose-50 hover:text-rose-700 sm:self-auto"
-                    onClick={() => setRevokeTarget(invite)}
-                  >
-                    Revoke
-                  </Button>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={expired || resendingId !== null}
+                      onClick={() => resend(invite)}
+                    >
+                      {resendingId === invite.id ? "Resending…" : "Resend invitation"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                      disabled={resendingId === invite.id}
+                      onClick={() => setRevokeTarget(invite)}
+                    >
+                      Revoke
+                    </Button>
+                  </div>
                 </li>
               );
             })}
@@ -475,7 +505,7 @@ export function MembersView({
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Invite a firm member</DialogTitle>
+            <DialogTitle>{inviteUrl ? "Share invitation link" : "Invite a firm member"}</DialogTitle>
             <DialogDescription>
               The invitation expires after seven days. The recipient joins with
               the role and clearance you assign.
@@ -483,7 +513,7 @@ export function MembersView({
           </DialogHeader>
           {inviteUrl ? (
             <div className="space-y-4">
-              <p className="text-sm text-muted">The invitation is ready. Copy this link and share it privately with the intended recipient.</p>
+              <p className="text-sm text-muted">Email delivery was unavailable. Share this link privately with the intended recipient. Resending issues a new link and invalidates the previous one.</p>
               <Input aria-label="Invitation link" value={inviteUrl} readOnly onFocus={(event) => event.currentTarget.select()} />
               <DialogFooter>
                 <Button variant="secondary" onClick={() => setInviteOpen(false)}>Done</Button>

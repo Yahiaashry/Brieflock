@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createClient } from "@supabase/supabase-js";
+import { encryptDocumentUpload } from "../lib/storage/document-encryption-browser.ts";
 
 function localOrigin(value, name) {
   const url = new URL(value);
@@ -38,11 +39,12 @@ async function request(actor, path, { method = "GET", body, status = 200 } = {})
 }
 
 test("uploads, 3×3 clearance, and an accepted then revoked transfer", async () => {
-  const [priya, marcus, elena, nadia] = await Promise.all([
+  const [priya, marcus, elena, nadia, james] = await Promise.all([
     signIn("priya@hartwellroe.test"),
     signIn("marcus@hartwellroe.test"),
     signIn("elena@hartwellroe.test"),
     signIn("nadia@ashcroftvale.test"),
+    signIn("james@ashcroftvale.test"),
   ]);
 
   const reference = `CI-${randomUUID()}`;
@@ -57,14 +59,24 @@ test("uploads, 3×3 clearance, and an accepted then revoked transfer", async () 
   }
 
   const pdf = await readFile(new URL("../public/sample/brieflock-sample.pdf", import.meta.url));
+  const admin = createClient(supabase, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const storage = admin.storage.from("case-documents");
   const documents = [];
   for (const security_level of [1, 2, 3]) {
     const { document, upload } = await request(marcus, `/cases/${matter.id}/documents/upload-intent`, {
       method: "POST", status: 201,
       body: { filename: `level-${security_level}.pdf`, security_level, size_bytes: pdf.length },
     });
-    const response = await fetch(upload.url, { method: upload.method, headers: upload.headers, body: pdf });
+    const encrypted = await encryptDocumentUpload(pdf, upload.encryption_key);
+    const response = await fetch(upload.url, { method: upload.method, headers: upload.headers, body: encrypted });
     assert.ok(response.ok, `Storage rejected L${security_level} upload`);
+    const object = await storage.download(document.storage_path);
+    assert.ifError(object.error);
+    const stored = Buffer.from(await object.data.arrayBuffer());
+    assert.deepEqual(stored, Buffer.from(await encrypted.arrayBuffer()));
+    assert.equal(stored.includes(pdf), false);
     const completed = await request(marcus, `/documents/${document.id}/complete`, { method: "POST" });
     assert.equal(completed.scan_status, "clean");
     documents.push(document.id);
@@ -77,7 +89,12 @@ test("uploads, 3×3 clearance, and an accepted then revoked transfer", async () 
       if (allowed) {
         assert.ok(content.ttl_seconds > 0 && content.ttl_seconds <= 60);
         assert.equal(content.watermark.required, docIndex > 0);
-        assert.ok((await fetch(content.signed_url)).ok);
+        const response = await fetch(content.signed_url);
+        assert.ok(response.ok);
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), pdf);
+        const changed = new URL(content.signed_url);
+        changed.searchParams.set("disposition", "download");
+        assert.equal((await fetch(changed)).status, 404);
       } else {
         assert.equal(content.error.code, "ACCESS_DENIED");
         assert.equal(content.signed_url, undefined);
@@ -86,6 +103,10 @@ test("uploads, 3×3 clearance, and an accepted then revoked transfer", async () 
   }
 
   const levelTwo = documents[1];
+  const download = await request(marcus, `/documents/${levelTwo}/content?disposition=download`);
+  const downloaded = await fetch(download.signed_url);
+  assert.match(downloaded.headers.get("content-disposition"), /^attachment/);
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), pdf);
   await request(nadia, `/documents/${levelTwo}/content`, { status: 404 });
   const transfer = await request(marcus, "/transfers", {
     method: "POST", status: 201,
@@ -96,11 +117,27 @@ test("uploads, 3×3 clearance, and an accepted then revoked transfer", async () 
     },
   });
   await request(nadia, `/transfers/${transfer.id}`, { status: 404 });
-  await request(marcus, `/transfers/${transfer.id}/send`, { method: "POST" });
+  await request(marcus, `/transfers/${transfer.id}/send`, { method: "POST", status: 422 });
+  const encryptionKey = "synthetic  transfer 🔑 key";
+  const sent = await request(marcus, `/transfers/${transfer.id}/send`, { method: "POST", body: { encryption_key: encryptionKey } });
+  assert.equal(sent.encryption_key, undefined);
+  const keyPath = `/transfers/${transfer.id}/key`;
+  await request(nadia, keyPath, { status: 404 });
   await request(nadia, `/transfers/${transfer.id}/accept`, { method: "POST" });
-  await request(nadia, `/documents/${levelTwo}/content`);
+  assert.deepEqual(await request(nadia, keyPath), { encryption_key: encryptionKey });
+  await request(marcus, keyPath, { status: 404 });
+  await request(james, keyPath, { status: 404 });
+  const notices = await admin.from("workspace_notifications").select("recipient_id")
+    .eq("reference_id", transfer.id).eq("topic", "unlock_code");
+  assert.ifError(notices.error);
+  assert.deepEqual(notices.data, [{ recipient_id: nadia.id }]);
+  const protectedContent = await request(nadia, `/documents/${levelTwo}/content`);
+  assert.equal(protectedContent.encrypted_transfer_id, transfer.id);
+  assert.equal(protectedContent.sender_key_required, true);
+  assert.equal(protectedContent.signed_url, undefined);
   await request(nadia, `/documents/${documents[0]}/content`, { status: 404 });
   await request(marcus, `/transfers/${transfer.id}/revoke`, { method: "POST" });
+  await request(nadia, keyPath, { status: 404 });
   await request(nadia, `/documents/${levelTwo}/content`, { status: 404 });
 
   const verifier = await request({ token: process.env.CRON_SECRET }, "/jobs/audit-verify");
